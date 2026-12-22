@@ -13,10 +13,9 @@ from .coordinator import TrvCoordinator
 
 async def async_setup_entry(hass, entry, async_add_entities):
     data = entry.runtime_data
-    entities = [GatewayConnections(data.client, entry)]
-    if data.coordinator:
-        entities.append(TrvBattery(data.coordinator, entry))
-    async_add_entities(entities)
+    async_add_entities([GatewayConnections(data.client, entry)])
+    for subentry_id, trv in data.trvs.items():
+        async_add_entities([TrvBattery(trv, entry)], config_subentry_id=subentry_id)
 
 
 class GatewayConnections(SensorEntity):
@@ -45,7 +44,8 @@ class GatewayConnections(SensorEntity):
 
 
 class TrvBattery(CoordinatorEntity[TrvCoordinator], SensorEntity):
-    _attr_name = "BLU TRV battery"
+    _attr_has_entity_name = True
+    _attr_name = "Battery"
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = PERCENTAGE

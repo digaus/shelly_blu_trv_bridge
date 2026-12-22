@@ -9,12 +9,13 @@ from .coordinator import TrvCoordinator
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    if coordinator := entry.runtime_data.coordinator:
-        async_add_entities([BluTrv(coordinator, entry)])
+    for subentry_id, trv in entry.runtime_data.trvs.items():
+        async_add_entities([BluTrv(trv, entry)], config_subentry_id=subentry_id)
 
 
 class BluTrv(CoordinatorEntity[TrvCoordinator], ClimateEntity):
-    _attr_name = "BLU TRV"
+    _attr_has_entity_name = True
+    _attr_name = None  # the device name
     _attr_hvac_modes = [HVACMode.HEAT]
     _attr_hvac_mode = HVACMode.HEAT
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE

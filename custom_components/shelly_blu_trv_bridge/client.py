@@ -2,17 +2,24 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass
 import json
+import time
+
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
-    BTHOME_BATTERY, BTHOME_CURRENT, BTHOME_TARGET, SERVICE_UUID, TARGET_UUID,
+    BTHOME_BATTERY, BTHOME_CURRENT, BTHOME_TARGET, DOMAIN, SERVICE_UUID, TARGET_UUID,
 )
 
 DEVICE_NOT_FOUND = -104
+# All TRVs are polled at about the same time. One read of the gateway serves them all:
+# it drops connections when asked too much at once.
+SHARE_READ_SECONDS = 5
 
 
 class ShellyRpcError(HomeAssistantError):
@@ -30,6 +37,7 @@ class TrvState:
     battery: int | None
     last_seen: float
     errors: tuple[str, ...] = ()
+    paired: bool | None = None
 
 
 def mac_address(addr: str) -> str:
@@ -41,7 +49,14 @@ class ShellyClient:
     def __init__(self, session: ClientSession, host: str):
         self._session = session
         self.host = host
-        self._lock = asyncio.Lock()
+        # The gateway allows two GATT client connections. Use one at a time: pairing
+        # fails if the TRV is connected, and disconnecting ends every HTTP caller's
+        # connection to it.
+        self._connection_lock = asyncio.Lock()
+        # The gateway adds one device at a time and rejects further requests.
+        self._setup_lock = asyncio.Lock()
+        self._read: asyncio.Task | None = None
+        self._read_started = 0.0
 
     async def rpc(self, method: str, params: dict | None = None):
         payload = {"id": 1, "method": method}
@@ -92,8 +107,8 @@ class ShellyClient:
         if not isinstance(result, dict) or "secure" not in result.get("flags", []):
             raise ShellyRpcError("BLE connection was not confirmed secure")
 
-    async def _bthome(self, addr: str):
-        """Return the gateway's status of a BTHome device and of its sensors."""
+    async def _components(self) -> list[dict]:
+        """Read all BTHome devices and sensors of the gateway."""
         components = []
         while True:
             page = await self.rpc("Shelly.GetComponents", {
@@ -102,7 +117,20 @@ class ShellyClient:
             })
             components += page["components"]
             if not page["components"] or len(components) >= page["total"]:
-                break
+                return components
+
+    def _shared_components(self):
+        """Like _components, but join a read that is running or has just finished."""
+        now = time.monotonic()
+        if self._read is None or (
+                self._read.done() and now - self._read_started > SHARE_READ_SECONDS):
+            self._read, self._read_started = asyncio.create_task(self._components()), now
+        # One caller being cancelled must not cancel the read for the others.
+        return asyncio.shield(self._read)
+
+    @staticmethod
+    def _bthome(components: list[dict], addr: str):
+        """Return the gateway's status of a BTHome device and of its sensors."""
         device, sensors = None, {}
         for component in components:
             config = component.get("config", {})
@@ -116,21 +144,24 @@ class ShellyClient:
 
     async def setup_trv(self, addr: str) -> None:
         """Make the gateway keep the TRV's broadcast values. Adds only what is missing."""
-        device, sensors = await self._bthome(addr)
-        if device is None:
-            await self.rpc("BTHome.AddDevice", {"config": {"addr": mac_address(addr)}})
-            _, sensors = await self._bthome(addr)
-        for obj_id, idx in (BTHOME_TARGET, BTHOME_CURRENT, BTHOME_BATTERY):
-            if (obj_id, idx) not in sensors:
-                await self.rpc("BTHome.AddSensor", {
-                    "config": {"addr": mac_address(addr), "obj_id": obj_id, "idx": idx},
-                })
+        async with self._setup_lock:
+            device, sensors = self._bthome(await self._components(), addr)
+            if device is None:
+                await self.rpc("BTHome.AddDevice", {"config": {"addr": mac_address(addr)}})
+                _, sensors = self._bthome(await self._components(), addr)
+            for obj_id, idx in (BTHOME_TARGET, BTHOME_CURRENT, BTHOME_BATTERY):
+                if (obj_id, idx) not in sensors:
+                    await self.rpc("BTHome.AddSensor", {
+                        "config": {"addr": mac_address(addr), "obj_id": obj_id, "idx": idx},
+                    })
+            self._read = None  # an earlier read does not contain the TRV yet
 
     async def read_trv(self, addr: str) -> TrvState:
         """Read the last broadcast values from the gateway, without contacting the TRV."""
-        device, sensors = await self._bthome(addr)
+        device, sensors = self._bthome(await self._shared_components(), addr)
         if device is None:
-            raise ShellyRpcError(f"TRV {mac_address(addr)} is not set up on the gateway")
+            raise ShellyRpcError(f"TRV {mac_address(addr)} is not set up on the gateway. "
+                                 "Remove it in Home Assistant and add it again")
 
         def value(key):
             return sensors.get(key, {}).get("value")
@@ -141,7 +172,21 @@ class ShellyClient:
             battery=value(BTHOME_BATTERY),
             last_seen=device.get("last_updated_ts") or 0,
             errors=tuple(device.get("errors") or ()),
+            paired=device.get("paired"),
         )
+
+    async def pair(self, addr: str) -> None:
+        """Pair the gateway with the TRV, which must be in pairing mode."""
+        async with self._connection_lock:
+            try:
+                await self.rpc("BLE.Client.Bond", {"addr": addr, "idle_timeout_ms": 10000})
+            finally:  # also when the dialog is closed: the gateway would keep trying
+                await self._release(addr)
+
+    async def _release(self, addr: str) -> None:
+        """Close the connection now instead of after the idle time."""
+        with suppress(ShellyRpcError):  # it closes by itself when idle
+            await self.rpc("BLE.Client.Disconnect", {"addr": addr})
 
     async def write_target(self, addr: str, temperature: float) -> float:
         # Never write an arbitrary value to a valve.
@@ -149,21 +194,32 @@ class ShellyClient:
             raise ShellyRpcError("Target must be within 4.0..30.0 °C")
         target = round(temperature * 10)
         hex_data = target.to_bytes(2, "little", signed=True).hex()
-        async with self._lock:
-            await self._secure_connect(addr)
-            await self.rpc("BLE.Client.Write", {
-                "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
-                "data": hex_data,
-            })
-            result = await self.rpc("BLE.Client.Read", {
-                "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
-            })
-            if not isinstance(result, dict) or not isinstance(result.get("data"), str):
-                raise ShellyRpcError("Write succeeded but verification read failed")
-            raw = bytes.fromhex(result["data"])
-            if len(raw) != 2:
-                raise ShellyRpcError("Unexpected verification length")
-            actual = int.from_bytes(raw, "little", signed=True) / 10
-            if actual != target / 10:
-                raise ShellyRpcError(f"Target mismatch: wanted {target / 10}, read {actual}")
-            return actual
+        async with self._connection_lock:
+            try:
+                await self._secure_connect(addr)
+                await self.rpc("BLE.Client.Write", {
+                    "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
+                    "data": hex_data,
+                })
+                result = await self.rpc("BLE.Client.Read", {
+                    "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
+                })
+                if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+                    raise ShellyRpcError("Write succeeded but verification read failed")
+                raw = bytes.fromhex(result["data"])
+                if len(raw) != 2:
+                    raise ShellyRpcError("Unexpected verification length")
+                actual = int.from_bytes(raw, "little", signed=True) / 10
+                if actual != target / 10:
+                    raise ShellyRpcError(f"Target mismatch: wanted {target / 10}, read {actual}")
+                return actual
+            finally:
+                await self._release(addr)
+
+
+def shared_client(hass, host: str) -> ShellyClient:
+    """Return the only client for a gateway. Its locks also hold for dialogs and reloads."""
+    clients = hass.data.setdefault(DOMAIN, {})
+    if host not in clients:
+        clients[host] = ShellyClient(async_get_clientsession(hass), host)
+    return clients[host]

@@ -55,17 +55,33 @@ class ConfigEntry:
         return cls
 
 
-class ConfigFlow:
+class FlowHandler:
     def __init_subclass__(cls, **kwargs):
         pass
 
-
-class OptionsFlowWithReload:
     def async_create_entry(self, **kwargs):
         return {"type": "create_entry", **kwargs}
 
     def async_show_form(self, **kwargs):
         return {"type": "form", **kwargs}
+
+    def async_show_progress(self, *, step_id, progress_action, progress_task):
+        return {"type": "progress", "step_id": step_id, "progress_action": progress_action}
+
+    def async_show_progress_done(self, *, next_step_id):
+        return {"type": "progress_done", "step_id": next_step_id}
+
+    def async_abort(self, *, reason):
+        return {"type": "abort", "reason": reason}
+
+
+class ConfigFlow(FlowHandler):
+    async_set_unique_id = AsyncMock()
+    _abort_if_unique_id_configured = MagicMock()
+
+
+class ConfigSubentryFlow(FlowHandler):
+    """The tests provide _get_entry and _get_reconfigure_subentry."""
 
 
 class Marker(str):
@@ -88,7 +104,7 @@ class UpdateFailed(HomeAssistantError):
 
 def DeviceInfo(*, identifiers, name=None, manufacturer=None, model=None, via_device_id=None):
     """Accepts only fields that exist and are not deprecated."""
-    return {"identifiers": identifiers, "via_device_id": via_device_id}
+    return {"identifiers": identifiers, "name": name, "via_device_id": via_device_id}
 
 
 ConfigEntryNotReady = type("ConfigEntryNotReady", (HomeAssistantError,), {})
@@ -98,21 +114,22 @@ _module("aiohttp", ClientError=type("ClientError", (Exception,), {}),
 _module("voluptuous", Schema=lambda schema: schema, Required=Marker, Optional=Marker)
 _module("homeassistant")
 _module("homeassistant.components")
+_module("homeassistant.components.binary_sensor", BinarySensorEntity=Entity)
 _module("homeassistant.components.climate", ClimateEntity=Entity,
         ClimateEntityFeature=MagicMock(), HVACMode=MagicMock())
 _module("homeassistant.components.sensor", SensorEntity=Entity, SensorDeviceClass=MagicMock())
 _module("homeassistant.config_entries", ConfigEntry=ConfigEntry, ConfigFlow=ConfigFlow,
-        OptionsFlowWithReload=OptionsFlowWithReload)
+        ConfigSubentryFlow=ConfigSubentryFlow)
 sys.modules["homeassistant"].config_entries = sys.modules["homeassistant.config_entries"]
 _module("homeassistant.const", ATTR_TEMPERATURE="temperature", CONF_HOST="host",
+        CONF_NAME="name",
         PERCENTAGE="%", UnitOfTemperature=MagicMock())
-_module("homeassistant.core", HomeAssistant=object)
+_module("homeassistant.core", HomeAssistant=object, callback=lambda function: function)
 _module("homeassistant.exceptions", HomeAssistantError=HomeAssistantError,
         ConfigEntryNotReady=ConfigEntryNotReady)
 _module("homeassistant.helpers")
 _module("homeassistant.helpers.aiohttp_client", async_get_clientsession=MagicMock())
-_module("homeassistant.helpers.device_registry", async_get=MagicMock(),
-        async_entries_for_config_entry=MagicMock(return_value=[]))
+_module("homeassistant.helpers.device_registry", async_get=MagicMock())
 sys.modules["homeassistant.helpers"].device_registry = sys.modules[
     "homeassistant.helpers.device_registry"]
 _module("homeassistant.helpers.entity", DeviceInfo=DeviceInfo, EntityCategory=MagicMock())

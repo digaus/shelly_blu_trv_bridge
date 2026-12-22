@@ -1,11 +1,65 @@
 {
   "config": {
-    "step": {"user": {"title": "Shelly BLE Gateway", "description": "Connect using local HTTP-RPC. Leave the TRV Bluetooth address empty until you have the device. A TRV entered here is added to the BTHome devices of the gateway, which takes about 30 seconds.", "data": {"host": "Shelly IPv4 address", "trv_addr": "BLU TRV Bluetooth address (optional)"}}},
-    "error": {"cannot_connect": "Cannot connect to the Shelly gateway", "missing_methods": "Gateway lacks the required BLE GATT client or BTHome methods", "invalid_host": "Enter a valid IPv4 address", "invalid_address": "Enter a valid Bluetooth address"},
-    "abort": {"already_configured": "Gateway already configured"}
+    "step": {
+      "user": {
+        "title": "Shelly BLE Gateway",
+        "description": "Connects over local HTTP RPC. You can add the TRVs afterwards.",
+        "data": {
+          "host": "Shelly IPv4 address"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the Shelly gateway",
+      "missing_methods": "Gateway lacks the required BLE GATT client or BTHome methods",
+      "invalid_host": "Enter a valid IPv4 address"
+    },
+    "abort": {
+      "already_configured": "Gateway already configured"
+    }
   },
-  "options": {
-    "step": {"init": {"title": "BLU TRV settings", "description": "The TRV is added to the BTHome devices of the gateway, which takes about 30 seconds. Removing the address here does not remove it there.", "data": {"trv_addr": "BLU TRV Bluetooth address (leave empty to disable)"}}},
-    "error": {"invalid_address": "Enter a valid Bluetooth address"}
+  "config_subentries": {
+    "trv": {
+      "entry_type": "BLU TRV",
+      "initiate_flow": {
+        "user": "Add BLU TRV",
+        "reconfigure": "Pair BLU TRV"
+      },
+      "step": {
+        "user": {
+          "title": "Add a BLU TRV",
+          "description": "The TRV is added to the BTHome devices of the gateway. This takes about 30 seconds.",
+          "data": {
+            "name": "Name",
+            "trv_addr": "Bluetooth address"
+          }
+        },
+        "reconfigure": {
+          "title": "Pair the BLU TRV",
+          "description": "Pairing is only needed to set the temperature.\n\nPress the reset button next to the battery cover of the TRV **once, briefly**. Then submit right away. Pressing it three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV."
+        },
+        "adding": {
+          "title": "Add a BLU TRV"
+        },
+        "pairing": {
+          "title": "Pair the BLU TRV"
+        }
+      },
+      "error": {
+        "invalid_address": "Enter a valid Bluetooth address",
+        "already_added": "This TRV has already been added",
+        "adding_failed": "The TRV could not be added: {error}",
+        "trv_not_found": "The gateway did not reach the TRV. Press the reset button briefly again, then retry right away.",
+        "pairing_failed": "Pairing failed: {error}"
+      },
+      "progress": {
+        "adding": "The gateway is adding the TRV. This takes about 30 seconds.",
+        "pairing": "The gateway is pairing with the TRV. This can take up to a minute. If a temperature is being set at the moment, that finishes first."
+      },
+      "abort": {
+        "paired": "The TRV is paired. You can now set its temperature.",
+        "already_configured": "This TRV has already been added"
+      }
+    }
   }
 }
