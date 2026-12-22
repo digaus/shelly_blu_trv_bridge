@@ -1,4 +1,4 @@
-DOMAIN = "shelly_blu_trv_local"
+DOMAIN = "shelly_blu_trv_bridge"
 CONF_TRV_ADDR = "trv_addr"
 SERVICE_UUID = "de8a5aac-a99b-c315-0c80-60d4cbb51225"
 TARGET_UUID = "4936d0ba-ff05-472c-907b-6551898fc016"

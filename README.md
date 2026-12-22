@@ -1,12 +1,12 @@
-# Shelly BLU TRV Local — experimental 0.1.0
+# Shelly BLU TRV Bridge — experimental 0.1.0
 
 This **unofficial** Home Assistant custom integration controls a Shelly BLU TRV over a Shelly gateway's **local** HTTP RPC and BLE GATT Client (Shelly gateway firmware >= 2.3.0). No Shelly Cloud is used.
 
 ## Install now (without a TRV)
 
-1. Copy `custom_components/shelly_blu_trv_local` into your Home Assistant's `config/custom_components/` folder.
+1. Copy `custom_components/shelly_blu_trv_bridge` into your Home Assistant's `config/custom_components/` folder.
 2. Restart Home Assistant.
-3. Go to Settings > Devices & services > Add integration > **Shelly BLU TRV Local (Experimental)**.
+3. Go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
 4. Enter your Shelly gateway IP and **leave the BLU TRV Bluetooth address blank**.
 5. A diagnostic sensor for active BLE GATT connections will appear; `0` is normal without a TRV.
 
