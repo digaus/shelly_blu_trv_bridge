@@ -63,6 +63,8 @@ class TrvCoordinator(DataUpdateCoordinator[TrvState]):
     async def write_target(self, temperature: float) -> None:
         """Set the TRV's target and show it while broadcasts still hold a replaced one."""
         target = await self.client.write_target(self.addr, temperature)
+        if target is None:  # skipped for a newer one
+            return
         self._replaced_targets.add(self.data.target)
         self._replaced_targets.discard(target)
         self._written_target = target

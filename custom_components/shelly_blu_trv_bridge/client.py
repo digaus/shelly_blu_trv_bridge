@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass
 import json
@@ -55,6 +56,7 @@ class ShellyClient:
         self._connection_lock = asyncio.Lock()
         # The gateway adds one device at a time and rejects further requests.
         self._setup_lock = asyncio.Lock()
+        self._waiting_writes: Counter[str] = Counter()  # by address
         self._read: asyncio.Task | None = None
         self._read_started = 0.0
 
@@ -188,33 +190,47 @@ class ShellyClient:
         with suppress(ShellyRpcError):  # it closes by itself when idle
             await self.rpc("BLE.Client.Disconnect", {"addr": addr})
 
-    async def write_target(self, addr: str, temperature: float) -> float:
+    async def write_target(self, addr: str, temperature: float) -> float | None:
+        """Set and verify the target. None: skipped, because a newer one was waiting."""
         # Never write an arbitrary value to a valve.
         if not 4.0 <= temperature <= 30.0:
             raise ShellyRpcError("Target must be within 4.0..30.0 °C")
         target = round(temperature * 10)
+        self._waiting_writes[addr] += 1
+        try:
+            await self._connection_lock.acquire()
+        finally:
+            self._waiting_writes[addr] -= 1
+        try:
+            # The lock serves callers in order, so any that still wait are newer.
+            if self._waiting_writes[addr]:
+                return None
+            return await self._write(addr, target)
+        finally:
+            self._connection_lock.release()
+
+    async def _write(self, addr: str, target: int) -> float:
         hex_data = target.to_bytes(2, "little", signed=True).hex()
-        async with self._connection_lock:
-            try:
-                await self._secure_connect(addr)
-                await self.rpc("BLE.Client.Write", {
-                    "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
-                    "data": hex_data,
-                })
-                result = await self.rpc("BLE.Client.Read", {
-                    "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
-                })
-                if not isinstance(result, dict) or not isinstance(result.get("data"), str):
-                    raise ShellyRpcError("Write succeeded but verification read failed")
-                raw = bytes.fromhex(result["data"])
-                if len(raw) != 2:
-                    raise ShellyRpcError("Unexpected verification length")
-                actual = int.from_bytes(raw, "little", signed=True) / 10
-                if actual != target / 10:
-                    raise ShellyRpcError(f"Target mismatch: wanted {target / 10}, read {actual}")
-                return actual
-            finally:
-                await self._release(addr)
+        try:
+            await self._secure_connect(addr)
+            await self.rpc("BLE.Client.Write", {
+                "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
+                "data": hex_data,
+            })
+            result = await self.rpc("BLE.Client.Read", {
+                "addr": addr, "svc": SERVICE_UUID, "chr": TARGET_UUID,
+            })
+            if not isinstance(result, dict) or not isinstance(result.get("data"), str):
+                raise ShellyRpcError("Write succeeded but verification read failed")
+            raw = bytes.fromhex(result["data"])
+            if len(raw) != 2:
+                raise ShellyRpcError("Unexpected verification length")
+            actual = int.from_bytes(raw, "little", signed=True) / 10
+            if actual != target / 10:
+                raise ShellyRpcError(f"Target mismatch: wanted {target / 10}, read {actual}")
+            return actual
+        finally:
+            await self._release(addr)
 
 
 def shared_client(hass, host: str) -> ShellyClient:

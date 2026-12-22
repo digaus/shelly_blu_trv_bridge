@@ -209,6 +209,50 @@ class WriteTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(gateway.write_target(ADDR, 21.5), gateway.write_target(OTHER, 21.5))
         self.assertEqual([params["addr"] for _, params in gateway.calls], [ADDR] * 4 + [OTHER] * 4)
 
+    def written(self, gateway):
+        return [(params["addr"], int.from_bytes(bytes.fromhex(params["data"]), "little") / 10)
+                for _, params in gateway.called("BLE.Client.Write")]
+
+    async def test_outdated_temperatures_are_skipped(self):
+        gateway = FakeGateway(replies=[
+            self.CONNECTED, None, {"data": "c800"}, self.CONNECTED, None, {"data": "be00"},
+            self.CONNECTED, None, {"data": "dc00"}, self.CONNECTED, None, {"data": "d200"}])
+        results = await asyncio.gather(
+            gateway.write_target(ADDR, 20), gateway.write_target(ADDR, 21),
+            gateway.write_target(OTHER, 19), gateway.write_target(ADDR, 22))
+        # 20 was already being written when 21 and 22 came in.
+        self.assertEqual(results, [20, None, 19, 22])
+        self.assertEqual(self.written(gateway), [(ADDR, 20), (OTHER, 19), (ADDR, 22)])
+        self.assertEqual(len(gateway.called("BLE.Client.Connect")), 3)
+        self.assertEqual(await gateway.write_target(ADDR, 21), 21)
+
+    async def test_only_a_valid_newer_temperature_replaces_a_waiting_one(self):
+        gateway = FakeGateway(replies=[
+            self.CONNECTED, None, {"data": "be00"}, self.CONNECTED, None, {"data": "d200"}])
+        results = await asyncio.gather(
+            gateway.write_target(OTHER, 19), gateway.write_target(ADDR, 21),
+            gateway.write_target(ADDR, 99), return_exceptions=True)
+        self.assertEqual(results[:2], [19, 21])
+        self.assertIsInstance(results[2], ShellyRpcError)
+
+    async def test_waiting_temperature_is_set_when_the_newer_one_is_cancelled(self):
+        gateway = FakeGateway(replies=[
+            self.CONNECTED, None, {"data": "be00"}, self.CONNECTED, None, {"data": "d200"}])
+        other, waiting, newest = (asyncio.create_task(gateway.write_target(*write))
+                                  for write in ((OTHER, 19), (ADDR, 21), (ADDR, 22)))
+        await asyncio.sleep(0)
+        newest.cancel()
+        self.assertEqual(await asyncio.gather(other, waiting), [19, 21])
+
+    async def test_failure_is_reported_for_the_newest_temperature(self):
+        gateway = FakeGateway(replies=[
+            self.CONNECTED, None, {"data": "be00"}, ShellyRpcError("not paired", -109)])
+        results = await asyncio.gather(
+            gateway.write_target(OTHER, 19), gateway.write_target(ADDR, 21),
+            gateway.write_target(ADDR, 22), return_exceptions=True)
+        self.assertEqual(results[:2], [19, None])
+        self.assertEqual(results[2].code, -109)
+
     async def test_does_not_retry_when_the_trv_is_not_paired(self):
         gateway = FakeGateway(replies=[ShellyRpcError("not paired", -109)])
         with self.assertRaises(ShellyRpcError):
@@ -440,6 +484,15 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
             coordinator.client.read_trv.return_value = TrvState(broadcast, 19.8, 77, time.time())
             await coordinator.poll()
             self.assertEqual(coordinator.data.target, broadcast)
+
+    async def test_skipped_setpoint_is_not_shown(self):
+        coordinator = self.coordinator(return_value=TrvState(21.5, 19.8, 77, time.time()))
+        await coordinator.poll()
+        coordinator.client.write_target.return_value = None
+        await coordinator.write_target(25.0)
+        self.assertEqual(coordinator.data.target, 21.5)
+        await coordinator.poll()
+        self.assertEqual(coordinator.data.target, 21.5)
 
     async def test_unconfirmed_setpoint_is_given_up_after_a_minute(self):
         coordinator = self.coordinator(return_value=TrvState(21.5, 19.8, 77, time.time()))

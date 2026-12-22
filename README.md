@@ -34,7 +34,7 @@ To remove a TRV, delete it on the integration page. This also deletes its device
 - Values are read from the gateway every 30 seconds. TRVs that are due at about the same time share one read. This does not use the TRVs' batteries.
 - If the gateway is unreachable or has received no broadcast for 15 minutes, the TRV is unavailable. The reason is in the Home Assistant log.
 - The clocks of the gateway and Home Assistant must roughly match, because the age of a broadcast is calculated from them.
-- A new target temperature is verified by reading it back. The integration retries once if the TRV does not answer, so this can take up to two minutes. Setting temperatures and pairing run one after another, so a TRV that does not answer delays the others. Errors such as a missing pairing are shown in Home Assistant.
+- A new target temperature is verified by reading it back. The integration retries once if the TRV does not answer, so this can take up to two minutes. Setting temperatures and pairing run one after another, so a TRV that does not answer delays the others. If the temperature of a waiting TRV is changed again, only the newest value is set. Errors such as a missing pairing are shown in Home Assistant.
 - The gateway allows two BLE GATT client connections at once. The integration uses only one at a time, for setting temperatures and for pairing, and closes it right away. The other one stays free, for example for scripts.
 - The gateway stores at most 20 pairings, including those with other devices.
 - No boost, schedules, auto-discovery, Zigbee or cloud fallback.
