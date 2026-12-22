@@ -9,15 +9,19 @@ Requirements: Home Assistant 2026.11 or newer, and a gateway with firmware 2.3.0
 
 ## Install
 
-**With HACS:** add `https://github.com/digaus/shelly_blu_trv_bridge` as a custom repository of the type *Integration*, and download **Shelly BLU TRV Bridge (Experimental)**.
+1. Open the repository in the Marketplace of your Home Assistant and download it:
 
-**Manually:** copy `custom_components/shelly_blu_trv_bridge` into the `config/custom_components/` folder of your Home Assistant.
+   [![Open this repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=digaus&repository=shelly_blu_trv_bridge&category=integration)
 
-Then:
+   If the button does not find it, go to Settings > Marketplace > **Add from link** and enter `https://github.com/digaus/shelly_blu_trv_bridge`. Home Assistant asks you to connect a GitHub account for this.
 
-1. Restart Home Assistant.
-2. Go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
-3. Enter the IP address of your Shelly gateway.
+   Without the Marketplace, copy `custom_components/shelly_blu_trv_bridge` into the `config/custom_components/` folder of your Home Assistant.
+2. Restart Home Assistant.
+3. Add the integration and enter the IP address of your Shelly gateway:
+
+   [![Add this integration to your Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=shelly_blu_trv_bridge)
+
+   Or go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
 4. A diagnostic sensor for active BLE GATT connections appears. `0` is normal without a TRV.
 
 ## Add BLU TRVs
