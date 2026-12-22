@@ -614,7 +614,8 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_gateway_is_added_without_a_trv(self):
         flow = ShellyBluTrvFlow()
         flow.hass = MagicMock()
-        self.assertEqual(list((await flow.async_step_user())["data_schema"]), ["host"])
+        (host,) = (await flow.async_step_user())["data_schema"]
+        self.assertEqual((host, host.options), ("host", {"description": {"suggested_value": None}}))
         flow.async_set_unique_id, order = AsyncMock(), MagicMock()
         order.attach_mock(flow.async_set_unique_id, "set_id")
         flow._abort_if_unique_id_configured = order.abort_if_known
@@ -644,6 +645,9 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(config_flow, "shared_client", return_value=client):
                 result = await flow.async_step_user({"host": "192.0.2.1"})
             self.assertEqual(result.get("errors"), errors)
+            if errors:  # the entered address stays in the form
+                (host,) = result["data_schema"]
+                self.assertEqual(host.options, {"description": {"suggested_value": "192.0.2.1"}})
 
     def test_trvs_are_subentries(self):
         self.assertEqual(ShellyBluTrvFlow.async_get_supported_subentry_types(MagicMock()),

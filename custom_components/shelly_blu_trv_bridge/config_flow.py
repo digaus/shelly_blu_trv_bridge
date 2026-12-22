@@ -37,7 +37,7 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
-        errors = {}
+        errors, host = {}, None
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             if not valid_host(host):
@@ -57,7 +57,9 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return self.async_create_entry(
                         title=f"Shelly BLE Gateway {host}", data={CONF_HOST: host},
                     )
-        schema = vol.Schema({vol.Required(CONF_HOST): str})
+        schema = vol.Schema({
+            vol.Required(CONF_HOST, description={"suggested_value": host}): str,
+        })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
     @classmethod
