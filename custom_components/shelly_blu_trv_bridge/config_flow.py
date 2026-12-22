@@ -66,20 +66,23 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return ShellyBluTrvOptions(config_entry)
 
 
-class ShellyBluTrvOptions(config_entries.OptionsFlow):
+class ShellyBluTrvOptions(config_entries.OptionsFlowWithReload):
     def __init__(self, config_entry):
         self._config_entry = config_entry
 
     async def async_step_init(self, user_input=None):
         errors = {}
         if user_input is not None:
-            addr = user_input[CONF_TRV_ADDR].strip().lower()
+            addr = user_input.get(CONF_TRV_ADDR, "").strip().lower()
             if addr and not ADDR_PATTERN.fullmatch(addr):
                 errors[CONF_TRV_ADDR] = "invalid_address"
             else:
                 return self.async_create_entry(title="", data={CONF_TRV_ADDR: addr})
+        current = self._config_entry.options.get(
+            CONF_TRV_ADDR, self._config_entry.data.get(CONF_TRV_ADDR, ""))
+        # Not a default: the frontend omits an emptied field, and a default would
+        # then restore the old address.
         schema = vol.Schema({
-            vol.Optional(CONF_TRV_ADDR, default=self._config_entry.options.get(
-                CONF_TRV_ADDR, self._config_entry.data.get(CONF_TRV_ADDR, ""))): str,
+            vol.Optional(CONF_TRV_ADDR, description={"suggested_value": current}): str,
         })
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

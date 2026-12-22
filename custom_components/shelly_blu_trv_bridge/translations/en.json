@@ -1,11 +1,11 @@
 {
   "config": {
-    "step": {"user": {"title": "Shelly BLE Gateway", "description": "Connect using local HTTP-RPC. Leave the TRV Bluetooth address empty until you have the device.", "data": {"host": "Shelly IPv4 address", "trv_addr": "BLU TRV Bluetooth address (optional)"}}},
-    "error": {"cannot_connect": "Cannot connect to the Shelly gateway", "missing_methods": "Gateway lacks BLE GATT client methods", "invalid_host": "Enter a valid IPv4 address", "invalid_address": "Enter a valid Bluetooth address"},
+    "step": {"user": {"title": "Shelly BLE Gateway", "description": "Connect using local HTTP-RPC. Leave the TRV Bluetooth address empty until you have the device. A TRV entered here is added to the BTHome devices of the gateway, which takes about 30 seconds.", "data": {"host": "Shelly IPv4 address", "trv_addr": "BLU TRV Bluetooth address (optional)"}}},
+    "error": {"cannot_connect": "Cannot connect to the Shelly gateway", "missing_methods": "Gateway lacks the required BLE GATT client or BTHome methods", "invalid_host": "Enter a valid IPv4 address", "invalid_address": "Enter a valid Bluetooth address"},
     "abort": {"already_configured": "Gateway already configured"}
   },
   "options": {
-    "step": {"init": {"title": "BLU TRV settings", "data": {"trv_addr": "BLU TRV Bluetooth address (leave empty to disable)"}}},
+    "step": {"init": {"title": "BLU TRV settings", "description": "The TRV is added to the BTHome devices of the gateway, which takes about 30 seconds. Removing the address here does not remove it there.", "data": {"trv_addr": "BLU TRV Bluetooth address (leave empty to disable)"}}},
     "error": {"invalid_address": "Enter a valid Bluetooth address"}
   }
 }

@@ -1,0 +1,120 @@
+"""Minimal stand-ins for Home Assistant, aiohttp and voluptuous.
+
+They let the tests run with the standard library only. They do not check that the
+integration works with a real Home Assistant.
+"""
+import sys
+import types
+from unittest.mock import AsyncMock, MagicMock
+
+
+def _module(name, **attrs):
+    module = types.ModuleType(name)
+    module.__dict__.update(attrs)
+    sys.modules[name] = module
+
+
+class Entity:
+    def __init_subclass__(cls, **kwargs):
+        # Real names in Home Assistant 2026.11+. The old ones are removed in 2027.
+        old = {"_attr_temperature_unit", "_attr_target_temperature", "_attr_current_temperature"}
+        assert not old & set(vars(cls)), old & set(vars(cls))
+
+    @property
+    def available(self):
+        return True
+
+
+class DataUpdateCoordinator:
+    def __class_getitem__(cls, item):
+        return cls
+
+    def __init__(self, hass, logger, *, config_entry, name, update_interval):
+        self.hass, self.config_entry, self.name = hass, config_entry, name
+        self.update_interval, self.data = update_interval, None
+        self.async_refresh = AsyncMock()
+
+    async def poll(self):
+        """Store the result only once it is there, like the real refresh."""
+        self.data = await self._async_update_data()
+
+    def async_set_updated_data(self, data):
+        self.data = data
+
+
+class CoordinatorEntity(Entity):
+    def __class_getitem__(cls, item):
+        return cls
+
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+
+
+class ConfigEntry:
+    def __class_getitem__(cls, item):
+        return cls
+
+
+class ConfigFlow:
+    def __init_subclass__(cls, **kwargs):
+        pass
+
+
+class OptionsFlowWithReload:
+    def async_create_entry(self, **kwargs):
+        return {"type": "create_entry", **kwargs}
+
+    def async_show_form(self, **kwargs):
+        return {"type": "form", **kwargs}
+
+
+class Marker(str):
+    """A voluptuous key that remembers its arguments."""
+
+    def __new__(cls, key, **options):
+        marker = super().__new__(cls, key)
+        marker.options = options
+        return marker
+
+
+HomeAssistantError = type("HomeAssistantError", (Exception,), {})
+
+
+class UpdateFailed(HomeAssistantError):
+    def __init__(self, *args, retry_after=None):
+        super().__init__(*args)
+        self.retry_after = retry_after
+
+
+def DeviceInfo(*, identifiers, name=None, manufacturer=None, model=None, via_device_id=None):
+    """Accepts only fields that exist and are not deprecated."""
+    return {"identifiers": identifiers, "via_device_id": via_device_id}
+
+
+ConfigEntryNotReady = type("ConfigEntryNotReady", (HomeAssistantError,), {})
+
+_module("aiohttp", ClientError=type("ClientError", (Exception,), {}),
+        ClientSession=object, ClientTimeout=lambda total: total)
+_module("voluptuous", Schema=lambda schema: schema, Required=Marker, Optional=Marker)
+_module("homeassistant")
+_module("homeassistant.components")
+_module("homeassistant.components.climate", ClimateEntity=Entity,
+        ClimateEntityFeature=MagicMock(), HVACMode=MagicMock())
+_module("homeassistant.components.sensor", SensorEntity=Entity, SensorDeviceClass=MagicMock())
+_module("homeassistant.config_entries", ConfigEntry=ConfigEntry, ConfigFlow=ConfigFlow,
+        OptionsFlowWithReload=OptionsFlowWithReload)
+sys.modules["homeassistant"].config_entries = sys.modules["homeassistant.config_entries"]
+_module("homeassistant.const", ATTR_TEMPERATURE="temperature", CONF_HOST="host",
+        PERCENTAGE="%", UnitOfTemperature=MagicMock())
+_module("homeassistant.core", HomeAssistant=object)
+_module("homeassistant.exceptions", HomeAssistantError=HomeAssistantError,
+        ConfigEntryNotReady=ConfigEntryNotReady)
+_module("homeassistant.helpers")
+_module("homeassistant.helpers.aiohttp_client", async_get_clientsession=MagicMock())
+_module("homeassistant.helpers.device_registry", async_get=MagicMock(),
+        async_entries_for_config_entry=MagicMock(return_value=[]))
+sys.modules["homeassistant.helpers"].device_registry = sys.modules[
+    "homeassistant.helpers.device_registry"]
+_module("homeassistant.helpers.entity", DeviceInfo=DeviceInfo, EntityCategory=MagicMock())
+_module("homeassistant.helpers.update_coordinator", CoordinatorEntity=CoordinatorEntity,
+        DataUpdateCoordinator=DataUpdateCoordinator, UpdateFailed=UpdateFailed)
