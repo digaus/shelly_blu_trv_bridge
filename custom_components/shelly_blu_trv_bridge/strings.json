@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Shelly BLE Gateway",
-        "description": "Choose a Shelly that was found on your network, or enter the IPv4 address of another one. Use a mains-powered Gen3 or Gen4 device with firmware 2.3.0 or newer. You can add the TRVs afterwards.",
+        "description": "Choose a Shelly that was found on your network, or enter the IPv4 address of another one. Use a mains-powered Gen3 or Gen4 device with firmware 2.3.0 or newer. The search for TRVs starts afterwards.",
         "data": {
           "host": "Shelly gateway"
         }
@@ -29,15 +29,18 @@
       "step": {
         "user": {
           "title": "Add a BLU TRV",
-          "description": "The TRV is added to the BTHome devices of the gateway. This takes about 30 seconds.",
+          "description": "Choose a TRV that the gateway has found, the one with the strongest signal comes first, or enter the Bluetooth address of another one. It is then added to the BTHome devices of the gateway. This takes about 30 seconds.",
           "data": {
             "name": "Name",
-            "trv_addr": "Bluetooth address"
+            "trv_addr": "BLU TRV or Bluetooth address"
           }
         },
         "reconfigure": {
           "title": "Pair the BLU TRV",
           "description": "Pairing is only needed to set the temperature.\n\nPress the reset button next to the battery cover of the TRV **once, briefly**. Then submit right away. Pressing it three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV."
+        },
+        "searching": {
+          "title": "Add a BLU TRV"
         },
         "adding": {
           "title": "Add a BLU TRV"
@@ -50,10 +53,13 @@
         "invalid_address": "Enter a valid Bluetooth address",
         "already_added": "This TRV has already been added",
         "adding_failed": "The TRV could not be added: {error}",
+        "no_trv_found": "The gateway found no new TRV. A search can miss one: choose Add BLU TRV on the integration page to search again, and move the TRV closer to the gateway if needed. Or enter its Bluetooth address here.",
+        "search_failed": "The search for TRVs failed: {error}. Choose Add BLU TRV on the integration page to search again, or enter the Bluetooth address here.",
         "trv_not_found": "The gateway did not reach the TRV. Press the reset button briefly again, then retry right away.",
         "pairing_failed": "Pairing failed: {error}"
       },
       "progress": {
+        "searching": "The gateway is searching for TRVs. This takes 40 seconds.",
         "adding": "The gateway is adding the TRV. This takes about 30 seconds.",
         "pairing": "The gateway is pairing with the TRV. This can take up to a minute. If a temperature is being set at the moment, that finishes first."
       },

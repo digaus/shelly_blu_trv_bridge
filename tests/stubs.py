@@ -127,7 +127,8 @@ _module("homeassistant.components.climate", ClimateEntity=Entity,
         ClimateEntityFeature=MagicMock(), HVACMode=MagicMock())
 _module("homeassistant.components.sensor", SensorEntity=Entity, SensorDeviceClass=MagicMock())
 _module("homeassistant.config_entries", ConfigEntry=ConfigEntry, ConfigFlow=ConfigFlow,
-        ConfigSubentryFlow=ConfigSubentryFlow)
+        ConfigSubentryFlow=ConfigSubentryFlow, SOURCE_USER="user",
+        FlowType=MagicMock(CONFIG_SUBENTRIES_FLOW="config_subentries_flow"))
 sys.modules["homeassistant"].config_entries = sys.modules["homeassistant.config_entries"]
 _module("homeassistant.const", ATTR_TEMPERATURE="temperature", CONF_HOST="host",
         CONF_NAME="name",

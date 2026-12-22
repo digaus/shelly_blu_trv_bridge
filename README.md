@@ -1,6 +1,6 @@
 # Shelly BLU TRV Bridge — experimental 0.1.0
 
-This **unofficial** Home Assistant custom integration connects a Shelly BLU TRV through a regular mains-powered Shelly acting as gateway. Everything runs over the gateway's **local** HTTP RPC. No Shelly Cloud is used.
+This **unofficial** Home Assistant custom integration connects a Shelly BLU TRV through a regular mains-powered Shelly acting as gateway. Everything runs over the gateway's **local** RPC interface (HTTP, and a WebSocket for the search). No Shelly Cloud is used.
 
 - **Reading** uses the TRV's own BTHome broadcasts, which the gateway receives. The TRV is not contacted and does not have to be paired.
 - **Setting the temperature** opens a BLE connection from the gateway to the TRV. This needs pairing.
@@ -24,14 +24,15 @@ Requirements: Home Assistant 2026.11 or newer, and a mains-powered Gen3 or Gen4 
    Or go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
 
    Suitable devices on your network are found over mDNS, and the official Shelly integration is not needed for this. If yours is missing, for example because it is in another subnet, enter its IP address.
-4. A diagnostic sensor for active BLE GATT connections appears. `0` is normal without a TRV.
+4. The dialog for your first TRV follows, see below. You can also close it and add TRVs later.
+5. A diagnostic sensor for active BLE GATT connections appears on the gateway's device page. `0` is normal.
 
 ## Add BLU TRVs
 
-Repeat these steps for every TRV. The gateway adds one at a time, so a second dialog waits for the first.
+The dialog for the first TRV opens right after the gateway was added. For every further TRV, go to Settings > Devices & services > **Shelly BLU TRV Bridge (Experimental)** and choose **Add BLU TRV**. Home Assistant offers this only there, not on the gateway's device page.
 
-1. Find the TRV's BLE address. Do not use the gateway's own BLE address.
-2. In Home Assistant open the integration and choose **Add BLU TRV**. Enter a name and the address. This takes about 30 seconds, because the gateway adds the TRV to its BTHome devices.
+1. The gateway searches for TRVs for 40 seconds.
+2. Choose your TRV and give it a name. If there are several, the one with the strongest signal comes first. TRVs of your neighbors can be in the list too. If yours is missing, choose **Add BLU TRV** to search again, if needed with the TRV closer to the gateway, or enter its Bluetooth address. Adding it takes about 30 seconds.
 3. The thermostat shows the target and room temperature, and sensors for battery and pairing appear.
 4. To set the temperature, open the TRV's menu on the integration page, choose **Pair BLU TRV**, and follow the instructions. This can take up to a minute. The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
 
@@ -45,8 +46,9 @@ To remove a TRV, delete it on the integration page. This also deletes its device
 - The clocks of the gateway and Home Assistant must roughly match, because the age of a broadcast is calculated from them.
 - A new target temperature is verified by reading it back. The integration retries once if the TRV does not answer, so this can take up to two minutes. Setting temperatures and pairing run one after another, so a TRV that does not answer delays the others. If the temperature of a waiting TRV is changed again, only the newest value is set. Errors such as a missing pairing are shown in Home Assistant.
 - The gateway allows two BLE GATT client connections at once. The integration uses only one at a time, for setting temperatures and for pairing, and closes it right away. The other one stays free, for example for scripts.
+- The search finds TRVs by their Bluetooth name, which starts with `SBTR-`.
 - The gateway stores at most 20 pairings, including those with other devices.
-- No boost, schedules, automatic discovery of TRVs, Zigbee or cloud fallback.
+- No boost, schedules, Zigbee or cloud fallback.
 - The gateway must be reachable over local HTTP RPC **without authentication**. Do not expose port 80 to the internet; use a trusted LAN.
 - This is a prototype. Reading has been tested with one real TRV and a gateway. **Pairing, setting the temperature and using several real TRVs have not been tested.**
 

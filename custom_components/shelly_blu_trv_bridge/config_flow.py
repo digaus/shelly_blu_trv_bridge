@@ -29,6 +29,16 @@ def valid_host(host: str) -> bool:
     return True
 
 
+def choice(options: list[tuple[str, str]], sort: bool = False):
+    """A field for one of the values, given with their labels, or for any other text."""
+    if not options:
+        return str
+    return SelectSelector(SelectSelectorConfig(
+        options=[SelectOptionDict(value=value, label=label) for value, label in options],
+        custom_value=True, sort=sort, mode=SelectSelectorMode.DROPDOWN,
+    ))
+
+
 class UnsupportedGateway(Exception):
     """The device cannot be a gateway. Holds the key of the error text and its firmware."""
 
@@ -79,17 +89,24 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
                  if known.isdisjoint({name, *addresses})]
         if host is None and len(found) == 1:
             host = found[0][0]
-        field = str if not found else SelectSelector(SelectSelectorConfig(
-            options=[SelectOptionDict(value=addr, label=label) for addr, label in found],
-            custom_value=True, sort=True, mode=SelectSelectorMode.DROPDOWN,
-        ))
         schema = vol.Schema({
-            vol.Required(CONF_HOST, description={"suggested_value": host}): field,
+            vol.Required(CONF_HOST, description={"suggested_value": host}):
+                choice(found, sort=True),
         })
         return self.async_show_form(
             step_id="user", data_schema=schema, errors=errors,
             description_placeholders={"firmware": firmware},
         )
+
+    async def async_on_create_entry(self, result):
+        """Go on with the dialog for the first TRV."""
+        trv_flow = await self.hass.config_entries.subentries.async_init(
+            (result["result"].entry_id, SUBENTRY_TRV),
+            context={"source": config_entries.SOURCE_USER},
+        )
+        result["next_flow"] = (
+            config_entries.FlowType.CONFIG_SUBENTRIES_FLOW, trv_flow["flow_id"])
+        return result
 
     @classmethod
     @callback
@@ -101,6 +118,7 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
     """Add a TRV to the gateway ("user"), or pair an existing one ("reconfigure")."""
 
     def __init__(self):
+        self._found: dict[str, tuple[str, int]] | None = None
         self._input: dict[str, str] = {}
         self._task: asyncio.Task | None = None
         self._error: ShellyRpcError | None = None
@@ -126,23 +144,41 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
     def _error_text(self) -> dict[str, str]:
         return {"error": str(self._error or "")}
 
+    async def _search(self):
+        self._found = {}
+        self._found = await self._client().find_trvs()
+
+    async def async_step_searching(self, user_input=None):
+        """The gateway listens for TRVs for 40 seconds."""
+        return await self._progress("searching", self._search, done="user", failed="user")
+
     async def async_step_user(self, user_input=None):
-        errors = {"base": "adding_failed"} if self._error else {}
-        if user_input is not None:
-            errors = {}
+        if self._found is None:
+            return await self.async_step_searching()
+        errors = {}
+        known = {trv.unique_id for trv in self._get_entry().subentries.values()}
+        found = [(addr, f"{name} ({addr}, {rssi} dBm)") for addr, (name, rssi)
+                 in sorted(self._found.items(), key=lambda trv: trv[1][1], reverse=True)
+                 if mac_address(addr) not in known]
+        if user_input is None:
+            if self._error:
+                errors["base"] = "adding_failed" if self._input else "search_failed"
+            elif not found:
+                errors["base"] = "no_trv_found"
+        else:
             addr = user_input[CONF_TRV_ADDR].strip().lower()
             self._input = {CONF_NAME: user_input[CONF_NAME].strip(), CONF_TRV_ADDR: addr}
-            known = {trv.unique_id for trv in self._get_entry().subentries.values()}
             if not ADDR_PATTERN.fullmatch(addr):
                 errors[CONF_TRV_ADDR] = "invalid_address"
             elif mac_address(addr) in known:
                 errors[CONF_TRV_ADDR] = "already_added"
             else:
                 return await self.async_step_adding()
+        only = found[0][0] if len(found) == 1 else None
         schema = vol.Schema({
             vol.Required(CONF_NAME, default=self._input.get(CONF_NAME, "BLU TRV")): str,
             vol.Required(CONF_TRV_ADDR, description={
-                "suggested_value": self._input.get(CONF_TRV_ADDR)}): str,
+                "suggested_value": self._input.get(CONF_TRV_ADDR, only)}): choice(found),
         })
         return self.async_show_form(
             step_id="user", data_schema=schema, errors=errors,

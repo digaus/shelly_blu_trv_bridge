@@ -393,6 +393,100 @@ class RpcTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(session.post.call_args.kwargs["timeout"], expected, method)
 
 
+class FakeSocket:
+    """A WebSocket that delivers the given frames and is then closed by the gateway."""
+
+    def __init__(self, *frames):
+        self.frames, self.sent, self.open = frames, [], False
+
+    async def __aenter__(self):
+        self.open = True
+        return self
+
+    async def __aexit__(self, *args):
+        self.open = False
+
+    async def send_json(self, data):
+        self.sent.append(data)
+
+    async def __aiter__(self):
+        for frame in self.frames:
+            if frame == "wait":
+                await asyncio.sleep(60)
+            yield MagicMock(json=MagicMock(
+                **{"side_effect" if isinstance(frame, Exception) else "return_value": frame}))
+
+
+class ScanTest(unittest.IsolatedAsyncioTestCase):
+    STARTED = {"id": 1, "result": {"scan_id": 7}}
+    ENDED = {"method": "NotifyEvent", "params": {"events": [
+        {"event": "client_scan_ended", "scan_id": 7}]}}
+
+    @staticmethod
+    def heard(addr, rssi, scan_id=7, name="SBTR-EU1"):
+        return {"method": "NotifyEvent", "params": {"events": [
+            {"event": "client_scan_result", "scan_id": scan_id,
+             "result": {"addr": addr, "rssi": rssi, "local_name": name}}]}}
+
+    async def scan(self, *frames):
+        self.socket, session = FakeSocket(*frames), MagicMock()
+        session.ws_connect.return_value = self.socket
+        try:
+            return await ShellyClient(session, "192.0.2.1").find_trvs()
+        finally:
+            session.ws_connect.assert_called_once_with("http://192.0.2.1/rpc")
+            self.assertFalse(self.socket.open)  # closing it also ends the scan
+
+    async def test_trvs_are_found_with_their_best_signal(self):
+        found = await self.scan(
+            {"method": "NotifyStatus", "params": {"ts": 1}}, self.STARTED,
+            self.heard(ADDR.upper(), -70), self.heard(ADDR, -50), self.heard(ADDR, -60),
+            self.heard(OTHER, -80, name=None), self.heard("cc:cc:cc:cc:cc:cc", -40, scan_id=8),
+            {"method": "NotifyEvent", "params": {"events": [
+                {"event": "single_push"}, {"event": "client_scan_ended", "scan_id": 8}]}},
+            self.heard(OTHER, -75, name=None), self.ENDED, self.heard("dd:dd:dd:dd:dd:dd", -40))
+        self.assertEqual(found, {ADDR: ("SBTR-EU1", -50), OTHER: ("BLU TRV", -75)})
+
+    async def test_scan_keeps_the_default_radio_window(self):
+        """A wider one makes the gateway unreachable for seconds."""
+        self.assertEqual(await self.scan(self.STARTED, self.ENDED), {})
+        (request,) = self.socket.sent
+        self.assertEqual((request["method"], request["params"]), ("BLE.Client.Scan", {
+            "duration_ms": 40000, "active": True, "filters": [{"name": "SBTR-*"}]}))
+        self.assertTrue(request["src"])  # without it no events are sent
+
+    async def test_refused_scan_names_the_reason(self):
+        with self.assertRaisesRegex(ShellyRpcError, "Scan limit") as caught:
+            await self.scan({"id": 1, "error": {"code": -108, "message": "Scan limit reached"}})
+        self.assertEqual(caught.exception.code, -108)
+
+    async def test_failed_scan_is_not_reported_as_finding_nothing(self):
+        failed = {"method": "NotifyEvent", "params": {"events": [{
+            "event": "client_scan_ended", "scan_id": 7,
+            "error": {"code": -1, "message": "radio busy"}}]}}
+        with self.assertRaisesRegex(ShellyRpcError, "radio busy"):
+            await self.scan(self.STARTED, failed)
+        self.assertEqual(await self.scan(self.STARTED, self.heard(ADDR, -50), failed),
+                         {ADDR: ("SBTR-EU1", -50)})
+
+    async def test_interrupted_scan_keeps_what_was_found(self):
+        with patch.object(client_module, "SCAN_SECONDS", 0.01), \
+                patch.object(client_module, "SCAN_GRACE_SECONDS", 0):
+            for end in ((), ("wait",), (TypeError("connection error"),), (ValueError("no JSON"),),
+                        ({"params": None},), ({"params": {"events": [{"scan_id": 7}]}},)):
+                with self.subTest(end=end):
+                    self.assertEqual(await self.scan(self.STARTED, self.heard(ADDR, -50), *end),
+                                     {ADDR: ("SBTR-EU1", -50)})
+                    with self.assertRaisesRegex(ShellyRpcError, "BLE.Client.Scan: .+"):
+                        await self.scan(self.STARTED, *end)
+
+    async def test_gateway_that_cannot_be_reached_is_reported(self):
+        session = MagicMock()
+        session.ws_connect.side_effect = client_module.ClientError("offline")
+        with self.assertRaisesRegex(ShellyRpcError, "offline"):
+            await ShellyClient(session, "192.0.2.1").find_trvs()
+
+
 class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
     def coordinator(self, **read_trv):
         client = MagicMock(read_trv=AsyncMock(**read_trv), write_target=AsyncMock(return_value=23.0))
@@ -803,6 +897,15 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
             await config_flow.check_gateway(MagicMock(), "192.0.2.1")
         self.assertEqual(caught.exception.args[0], "missing_methods")
 
+    async def test_dialog_for_a_trv_follows(self):
+        flow = ShellyBluTrvFlow()
+        flow.hass = MagicMock()
+        start = flow.hass.config_entries.subentries.async_init = AsyncMock(
+            return_value={"flow_id": "trv-flow"})
+        result = await flow.async_on_create_entry({"result": MagicMock(entry_id="gateway")})
+        start.assert_awaited_once_with(("gateway", "trv"), context={"source": "user"})
+        self.assertEqual(result["next_flow"], ("config_subentries_flow", "trv-flow"))
+
     def test_trvs_are_subentries(self):
         self.assertEqual(ShellyBluTrvFlow.async_get_supported_subentry_types(MagicMock()),
                          {"trv": TrvFlow})
@@ -810,9 +913,11 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
 
 class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
     INPUT = {"name": " Kitchen ", "trv_addr": f" {ADDR.upper()},p "}
+    found = None
 
-    def flow(self):
+    def flow(self, found=None):
         flow = TrvFlow()
+        flow._found = found or {}
         flow.hass = MagicMock()
         flow.hass.async_create_task = lambda target, eager_start: asyncio.create_task(target)
         flow._get_entry = lambda: MagicMock(
@@ -822,7 +927,7 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def run_progress(self, flow, form, user_input, progress, method, error=None):
         """Submit a form and walk on like Home Assistant does, up to the result."""
-        client = MagicMock(**{method: AsyncMock(side_effect=error)})
+        client = MagicMock(**{method: AsyncMock(side_effect=error, return_value=self.found)})
         with patch.object(config_flow, "shared_client", return_value=client) as shared:
             shown = await getattr(flow, f"async_step_{form}")(user_input)
             self.assertEqual((shown["type"], shown["step_id"]), ("progress", progress))
@@ -834,6 +939,45 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         self.sent_to = getattr(client, method).await_args.args
         getattr(client, method).assert_awaited_once()
         return await getattr(flow, f"async_step_{done['step_id']}")()
+
+    async def search(self, found, error=None):
+        flow = self.flow()
+        flow._found, self.found = None, found
+        form = await self.run_progress(flow, "user", None, "searching", "find_trvs", error)
+        self.assertEqual((form["type"], form["step_id"]), ("form", "user"))
+        _, addr = form["data_schema"]
+        return flow, form, addr.options["description"]["suggested_value"], form["data_schema"][addr]
+
+    async def test_new_trvs_in_range_are_offered_strongest_first(self):
+        near, far = "cc:cc:cc:cc:cc:cc", "dd:dd:dd:dd:dd:dd"
+        flow, form, suggested, field = await self.search(
+            {far: ("SBTR-FAR", -80), OTHER: ("SBTR-ADDED", -40), near: ("SBTR-NEAR", -50)})
+        self.assertEqual(field["options"], [
+            {"value": near, "label": f"SBTR-NEAR ({near}, -50 dBm)"},
+            {"value": far, "label": f"SBTR-FAR ({far}, -80 dBm)"}])
+        self.assertTrue(field["custom_value"])
+        self.assertFalse(field["sort"])
+        self.assertEqual((form["errors"], suggested), ({}, None))
+        # The list stays after a wrong entry, without another search.
+        form = await flow.async_step_user({"name": "Kitchen", "trv_addr": "aa:bb"})
+        _, addr = form["data_schema"]
+        self.assertEqual(form["data_schema"][addr]["options"], field["options"])
+        self.assertEqual(form["errors"], {"trv_addr": "invalid_address"})
+
+    async def test_only_new_trv_is_preselected(self):
+        _, form, suggested, _ = await self.search(
+            {ADDR: ("SBTR-1", -50), OTHER: ("SBTR-ADDED", -40)})
+        self.assertEqual((form["errors"], suggested), ({}, ADDR))
+
+    async def test_without_a_found_trv_the_address_is_entered(self):
+        for found, error, key, text in (
+                ({}, None, "no_trv_found", ""), ({OTHER: ("SBTR-ADDED", -40)}, None, "no_trv_found", ""),
+                ({}, ShellyRpcError("gateway: refused"), "search_failed", "gateway: refused")):
+            with self.subTest(found=found, error=error):
+                flow, form, suggested, field = await self.search(found, error)
+                self.assertEqual((form["errors"], suggested, field), ({"base": key}, None, str))
+                self.assertEqual(form["description_placeholders"], {"error": text})
+                self.assertEqual((await self.add(flow))["type"], "create_entry")
 
     async def add(self, flow, error=None):
         return await self.run_progress(flow, "user", self.INPUT, "adding", "setup_trv", error)
@@ -875,7 +1019,7 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_dialogs_start_without_an_error(self):
         for step in ("user", "reconfigure"):
-            form = await getattr(self.flow(), f"async_step_{step}")()
+            form = await getattr(self.flow({ADDR: ("SBTR-1", -50)}), f"async_step_{step}")()
             self.assertEqual((form["type"], form["step_id"], form["errors"]), ("form", step, {}))
 
     async def test_successful_pairing_changes_nothing_in_home_assistant(self):
@@ -901,13 +1045,14 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         trv = texts["config_subentries"]["trv"]
         self.assertTrue(trv["entry_type"])
         self.assertEqual(set(trv["initiate_flow"]), {"user", "reconfigure"})
-        self.assertEqual(set(trv["step"]), {"user", "adding", "reconfigure", "pairing"})
+        self.assertEqual(set(trv["step"]), {"user", "searching", "adding", "reconfigure", "pairing"})
         self.assertEqual(set(trv["step"]["user"]["data"]), {"name", "trv_addr"})
-        self.assertEqual(set(trv["error"]), {"invalid_address", "already_added", "adding_failed",
-                                             "trv_not_found", "pairing_failed"})
-        for error in ("adding_failed", "pairing_failed"):
+        self.assertEqual(set(trv["error"]), {
+            "invalid_address", "already_added", "adding_failed", "search_failed", "no_trv_found",
+            "trv_not_found", "pairing_failed"})
+        for error in ("adding_failed", "search_failed", "pairing_failed"):
             self.assertIn("{error}", trv["error"][error])
-        self.assertEqual(set(trv["progress"]), {"adding", "pairing"})
+        self.assertEqual(set(trv["progress"]), {"searching", "adding", "pairing"})
         self.assertEqual(set(trv["abort"]), {"paired", "already_configured"})
 
 

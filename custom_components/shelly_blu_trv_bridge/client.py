@@ -21,6 +21,10 @@ DEVICE_NOT_FOUND = -104
 # All TRVs are polled at about the same time. One read of the gateway serves them all:
 # it drops connections when asked too much at once.
 SHARE_READ_SECONDS = 5
+# A TRV sends about every 9 seconds, and the gateway misses about half of that with its
+# default radio window. A wider window makes the gateway itself hard to reach.
+SCAN_SECONDS = 40
+SCAN_GRACE_SECONDS = 10
 
 
 class ShellyRpcError(HomeAssistantError):
@@ -78,6 +82,11 @@ class ShellyClient:
         except (ClientError, asyncio.TimeoutError, ValueError) as err:
             # A plain TimeoutError has no text of its own.
             raise ShellyRpcError(f"{method}: {str(err) or type(err).__name__}") from err
+        return self._result(method, data)
+
+    @staticmethod
+    def _result(method: str, data):
+        """Return the result in a response of the gateway, or raise its error."""
         if not isinstance(data, dict):
             raise ShellyRpcError(f"{method}: invalid RPC envelope")
         if "error" in data:
@@ -142,6 +151,47 @@ class ShellyClient:
             elif component["key"].startswith("bthomesensor:"):
                 sensors[config["obj_id"], config["idx"]] = component["status"]
         return device, sensors
+
+    async def find_trvs(self) -> dict[str, tuple[str, int]]:
+        """Scan for TRVs in range of the gateway. Return name and signal by address.
+
+        The gateway sends what it hears only over a WebSocket, and only to a caller
+        that names itself (src). Closing the WebSocket ends the scan.
+        """
+        method, found, scan_id = "BLE.Client.Scan", {}, None
+        try:
+            async with (asyncio.timeout(SCAN_SECONDS + SCAN_GRACE_SECONDS),
+                        self._session.ws_connect(f"http://{self.host}/rpc") as socket):
+                await socket.send_json({"id": 1, "src": DOMAIN, "method": method, "params": {
+                    "duration_ms": SCAN_SECONDS * 1000,
+                    "active": True,  # only an active scan delivers names
+                    "filters": [{"name": "SBTR-*"}],
+                }})
+                async for message in socket:
+                    data = message.json()
+                    if data.get("id") == 1:
+                        scan_id = self._result(method, data)["scan_id"]
+                    for event in data.get("params", {}).get("events", []):
+                        if event.get("scan_id") != scan_id:
+                            continue  # of another caller
+                        if event["event"] == "client_scan_ended":
+                            if "error" in event and not found:
+                                self._result(method, event)
+                            return found
+                        if event["event"] == "client_scan_result":
+                            trv = event["result"]
+                            addr = trv["addr"].lower()
+                            _, best = found.get(addr, ("", trv["rssi"]))
+                            found[addr] = (trv.get("local_name") or "BLU TRV",
+                                           max(best, trv["rssi"]))
+                raise ClientError("connection closed")
+        # A lost connection arrives as a message without JSON (TypeError). The others
+        # are messages of an unexpected form: they must not leave the dialog waiting.
+        except (ClientError, asyncio.TimeoutError, ValueError,
+                TypeError, KeyError, AttributeError) as err:
+            if not found:
+                raise ShellyRpcError(f"{method}: {str(err) or type(err).__name__}") from err
+        return found
 
     async def setup_trv(self, addr: str) -> None:
         """Make the gateway keep the TRV's broadcast values. Adds only what is missing."""
