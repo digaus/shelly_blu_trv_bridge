@@ -5,7 +5,7 @@ This **unofficial** Home Assistant custom integration connects a Shelly BLU TRV 
 - **Reading** uses the TRV's own BTHome broadcasts, which the gateway receives. The TRV is not contacted and does not have to be paired.
 - **Setting the temperature** opens a BLE connection from the gateway to the TRV. This needs pairing.
 
-Requirements: Home Assistant 2026.11 or newer, and a gateway with firmware 2.3.0 or newer that supports BTHome and the BLE GATT client (Gen4 devices: Matter mode, not Zigbee).
+Requirements: Home Assistant 2026.11 or newer, and a mains-powered Gen3 or Gen4 Shelly with firmware 2.3.0 or newer as gateway (Gen4 devices: Matter mode, not Zigbee).
 
 ## Install
 
@@ -17,11 +17,13 @@ Requirements: Home Assistant 2026.11 or newer, and a gateway with firmware 2.3.0
 
    Without the Marketplace, copy `custom_components/shelly_blu_trv_bridge` into the `config/custom_components/` folder of your Home Assistant.
 2. Restart Home Assistant.
-3. Add the integration and enter the IP address of your Shelly gateway:
+3. Add the integration and choose your Shelly gateway:
 
    [![Add this integration to your Home Assistant.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=shelly_blu_trv_bridge)
 
    Or go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
+
+   Suitable devices on your network are found over mDNS, and the official Shelly integration is not needed for this. If yours is missing, for example because it is in another subnet, enter its IP address.
 4. A diagnostic sensor for active BLE GATT connections appears. `0` is normal without a TRV.
 
 ## Add BLU TRVs
@@ -44,7 +46,7 @@ To remove a TRV, delete it on the integration page. This also deletes its device
 - A new target temperature is verified by reading it back. The integration retries once if the TRV does not answer, so this can take up to two minutes. Setting temperatures and pairing run one after another, so a TRV that does not answer delays the others. If the temperature of a waiting TRV is changed again, only the newest value is set. Errors such as a missing pairing are shown in Home Assistant.
 - The gateway allows two BLE GATT client connections at once. The integration uses only one at a time, for setting temperatures and for pairing, and closes it right away. The other one stays free, for example for scripts.
 - The gateway stores at most 20 pairings, including those with other devices.
-- No boost, schedules, auto-discovery, Zigbee or cloud fallback.
+- No boost, schedules, automatic discovery of TRVs, Zigbee or cloud fallback.
 - The gateway must be reachable over local HTTP RPC **without authentication**. Do not expose port 80 to the internet; use a trusted LAN.
 - This is a prototype. Reading has been tested with one real TRV and a gateway. **Pairing, setting the temperature and using several real TRVs have not been tested.**
 

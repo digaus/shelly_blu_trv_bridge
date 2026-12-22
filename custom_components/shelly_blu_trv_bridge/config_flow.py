@@ -10,9 +10,13 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode,
+)
 
 from .client import DEVICE_NOT_FOUND, ShellyRpcError, mac_address, shared_client
 from .const import CONF_TRV_ADDR, DOMAIN, REQUIRED_METHODS, SUBENTRY_TRV
+from .discovery import find_gateways, firmware_supported
 
 ADDR_PATTERN = re.compile(r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?:,(?:p|rs|rn|rr))?$", re.I)
 
@@ -25,19 +29,30 @@ def valid_host(host: str) -> bool:
     return True
 
 
+class UnsupportedGateway(Exception):
+    """The device cannot be a gateway. Holds the key of the error text and its firmware."""
+
+
 async def check_gateway(hass, host: str) -> str:
     """Return the device ID of the gateway if it can be used."""
-    methods, info, _ = await shared_client(hass, host).gateway_info()
+    methods, info = await shared_client(hass, host).gateway_info()
+    if not firmware_supported(info["ver"]):
+        raise UnsupportedGateway("old_firmware", info["ver"])
     if not REQUIRED_METHODS.issubset(set(methods.get("methods", []))):
-        raise ValueError("missing_methods")
+        raise UnsupportedGateway("missing_methods", info["ver"])
     return info["id"]
 
 
 class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def __init__(self):
+        self._found: dict[str, tuple[list[str], str]] | None = None
+
     async def async_step_user(self, user_input=None):
-        errors, host = {}, None
+        errors, host, firmware = {}, None, ""
+        if self._found is None:
+            self._found = await find_gateways(self.hass)
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             if not valid_host(host):
@@ -45,8 +60,8 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 try:
                     gateway_id = await check_gateway(self.hass, host)
-                except ValueError:
-                    errors["base"] = "missing_methods"
+                except UnsupportedGateway as err:
+                    errors["base"], firmware = err.args
                 except ShellyRpcError:
                     errors["base"] = "cannot_connect"
                 else:
@@ -57,10 +72,24 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return self.async_create_entry(
                         title=f"Shelly BLE Gateway {host}", data={CONF_HOST: host},
                     )
+        # The address too: a device that got another name from the user announces no ID.
+        known = self._async_current_ids() | {
+            entry.data[CONF_HOST] for entry in self._async_current_entries()}
+        found = [(addresses[0], label) for name, (addresses, label) in self._found.items()
+                 if known.isdisjoint({name, *addresses})]
+        if host is None and len(found) == 1:
+            host = found[0][0]
+        field = str if not found else SelectSelector(SelectSelectorConfig(
+            options=[SelectOptionDict(value=addr, label=label) for addr, label in found],
+            custom_value=True, sort=True, mode=SelectSelectorMode.DROPDOWN,
+        ))
         schema = vol.Schema({
-            vol.Required(CONF_HOST, description={"suggested_value": host}): str,
+            vol.Required(CONF_HOST, description={"suggested_value": host}): field,
         })
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+        return self.async_show_form(
+            step_id="user", data_schema=schema, errors=errors,
+            description_placeholders={"firmware": firmware},
+        )
 
     @classmethod
     @callback

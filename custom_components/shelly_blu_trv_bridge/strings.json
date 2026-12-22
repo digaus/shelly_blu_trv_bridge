@@ -3,16 +3,17 @@
     "step": {
       "user": {
         "title": "Shelly BLE Gateway",
-        "description": "Connects over local HTTP RPC. You can add the TRVs afterwards.",
+        "description": "Choose a Shelly that was found on your network, or enter the IPv4 address of another one. Use a mains-powered Gen3 or Gen4 device with firmware 2.3.0 or newer. You can add the TRVs afterwards.",
         "data": {
-          "host": "Shelly IPv4 address"
+          "host": "Shelly gateway"
         }
       }
     },
     "error": {
       "cannot_connect": "Cannot connect to the Shelly gateway",
-      "missing_methods": "Gateway lacks the required BLE GATT client or BTHome methods",
-      "invalid_host": "Enter a valid IPv4 address"
+      "missing_methods": "This Shelly lacks functions that a gateway needs (BLE GATT client or BTHome). Use a mains-powered Gen3 or Gen4 device. Gen4 devices must not be in Zigbee mode.",
+      "invalid_host": "Enter a valid IPv4 address",
+      "old_firmware": "This Shelly has firmware {firmware}. Version 2.3.0 or newer is required."
     },
     "abort": {
       "already_configured": "Gateway already configured"

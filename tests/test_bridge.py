@@ -10,7 +10,8 @@ import stubs
 
 import custom_components.shelly_blu_trv_bridge as bridge
 from custom_components.shelly_blu_trv_bridge import (
-    binary_sensor, client as client_module, climate, config_flow, sensor as sensor_platform,
+    binary_sensor, client as client_module, climate, config_flow, discovery,
+    sensor as sensor_platform,
 )
 from custom_components.shelly_blu_trv_bridge.binary_sensor import TrvPaired
 from custom_components.shelly_blu_trv_bridge.client import (
@@ -610,7 +611,145 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
             entry, ["binary_sensor", "climate", "sensor"])
 
 
+class FakeServiceInfo:
+    """A Shelly announcement. Expired parts are only there after a request."""
+
+    network = {}
+    requested = []
+
+    def __init__(self, service_type, name):
+        assert service_type == "_shelly._tcp.local."
+        if name.startswith("Bad"):
+            raise discovery.BadTypeInNameException
+        self.name, self.properties, self.addresses = name, {}, []
+
+    def _load(self, *parts):
+        for part, value in self.network[self.name].items():
+            if part in parts:
+                setattr(self, part, value)
+
+    @property
+    def decoded_properties(self):
+        return self.properties
+
+    def load_from_cache(self, zc):
+        expired = self.network[self.name].get("expired", ())
+        self._load(*{"properties", "addresses"} - set(expired))
+        return not expired
+
+    async def async_request(self, zc, timeout):
+        self.requested.append(self.name.partition(".")[0])
+        self._load("properties", "addresses")
+        return True
+
+    def get_name(self):
+        return self.name.removesuffix("._shelly._tcp.local.")
+
+    def parsed_addresses(self, version):
+        return [addr for addr in self.addresses if version == "V4Only" and ":" not in addr]
+
+
+class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
+    async def find(self, *devices):
+        """Each device: name, generation, firmware, addresses and expired parts."""
+        FakeServiceInfo.requested = []
+        FakeServiceInfo.network = {
+            f"{name}._shelly._tcp.local.": {
+                "properties": {"gen": gen, "app": "X", "ver": ver} if gen else {},
+                "addresses": addresses, "expired": expired}
+            for name, gen, ver, addresses, expired in devices}
+        zc = MagicMock()
+        zc.zeroconf.cache.async_all_by_details = lambda name, record_type, record_class: [
+            MagicMock(alias=alias) for alias in FakeServiceInfo.network
+            if (name, record_type, record_class) == ("_shelly._tcp.local.", 12, 1)] * 2
+        with (patch.object(discovery, "AsyncServiceInfo", FakeServiceInfo),
+              patch.object(discovery.zeroconf, "async_get_async_instance",
+                           AsyncMock(return_value=zc))):
+            return await discovery.find_gateways(MagicMock())
+
+    async def test_only_gen3_and_newer_with_firmware_2_3_are_offered(self):
+        for gen, firmware, suitable in (
+            ("4", "2.3.0-beta1", True), ("3", "2.3.0", True), ("3", "2.10.1", True),
+            ("4", "3.0.0", True), ("3", "2.2.9", False), ("4", "2.1.99-samples1", False),
+            ("2", "2.8.7", False), ("2", "1.7.6", False), ("x", "2.3.0", False),
+            ("3", "", False), ("3", None, False), (None, None, False),
+        ):
+            with self.subTest(gen=gen, firmware=firmware):
+                found = await self.find(("ShellyX-AA", gen, firmware, ["192.0.2.1"], ()))
+                self.assertEqual(list(found), ["shellyx-aa"] if suitable else [])
+
+    async def test_address_name_generation_and_firmware_are_shown(self):
+        found = await self.find(
+            ("shellydimmer-aabb", "4", "2.3.0", ["2001:db8::1", "192.0.2.1", "192.0.2.9"], ()),
+            ("1. OG Licht", "3", "2.4.1", ["192.0.2.2"], ()))  # a name given by the user
+        self.assertEqual(found, {
+            "shellydimmer-aabb": (["192.0.2.1", "192.0.2.9"], "shellydimmer-aabb (192.0.2.1, Gen4, 2.3.0)"),
+            "1. og licht": (["192.0.2.2"], "1. OG Licht (192.0.2.2, Gen3, 2.4.1)")})
+
+    async def test_only_missing_data_that_matters_is_requested(self):
+        found = await self.find(
+            ("Suitable-1", "4", "2.3.0", ["192.0.2.1"], ("addresses",)),
+            ("Unknown-2", "3", "2.3.0", ["192.0.2.2"], ("properties", "addresses")),
+            ("Old-3", "2", "1.7.6", ["192.0.2.3"], ("addresses",)),
+            ("Cached-4", "4", "2.3.0", ["192.0.2.4"], ()))
+        self.assertEqual(sorted(found), ["cached-4", "suitable-1", "unknown-2"])
+        self.assertEqual(sorted(FakeServiceInfo.requested), ["Suitable-1", "Unknown-2"])
+
+    async def test_device_without_an_address_is_left_out(self):
+        self.assertEqual(await self.find(("Gone-1", "4", "2.3.0", [], ("addresses",))), {})
+
+    async def test_invalid_name_does_not_hide_the_others(self):
+        found = await self.find(("Bad", "4", "2.3.0", ["192.0.2.1"], ()),
+                                ("Good", "4", "2.3.0", ["192.0.2.2"], ()))
+        self.assertEqual(list(found), ["good"])
+
+
 class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
+    FOUND = {"shelly-1": (["192.0.2.1", "192.0.2.9"], "Hallway"),
+             "shelly-2": (["192.0.2.2"], "Kitchen")}
+
+    def setUp(self):
+        self.find = AsyncMock(return_value={})
+        patcher = patch.object(config_flow, "find_gateways", self.find)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def form(self, found, known=(), hosts=()):
+        flow = ShellyBluTrvFlow()
+        flow.hass, flow._async_current_ids = MagicMock(), lambda: set(known)
+        flow._async_current_entries = lambda: [MagicMock(data={"host": host}) for host in hosts]
+        self.find.return_value = found
+        ((key, field),) = (await flow.async_step_user())["data_schema"].items()
+        return flow, key.options["description"]["suggested_value"], field
+
+    async def test_found_gateways_are_offered_and_others_can_be_entered(self):
+        _, suggested, field = await self.form(self.FOUND)
+        self.assertIsNone(suggested)
+        self.assertEqual(field["options"], [{"value": "192.0.2.1", "label": "Hallway"},
+                                            {"value": "192.0.2.2", "label": "Kitchen"}])
+        self.assertTrue(field["custom_value"] and field["sort"])
+
+    async def test_only_new_gateway_is_preselected(self):
+        # The address counts too: a device with a name given by the user announces no ID.
+        for configured in ({"known": ["shelly-1"]}, {"hosts": ["192.0.2.1"]}, {"hosts": ["192.0.2.9"]}):
+            with self.subTest(configured):
+                _, suggested, field = await self.form(self.FOUND, **configured)
+                self.assertEqual(suggested, "192.0.2.2")
+                self.assertEqual([option["label"] for option in field["options"]], ["Kitchen"])
+
+    async def test_without_a_found_gateway_the_address_is_entered(self):
+        for found, known in (({}, ()), (self.FOUND, list(self.FOUND))):
+            _, suggested, field = await self.form(found, known)
+            self.assertEqual((suggested, field), (None, str))
+
+    async def test_search_runs_once_and_a_wrong_entry_stays(self):
+        flow, _, _ = await self.form({"shelly-1": (["192.0.2.1"], "Hallway")})
+        form = await flow.async_step_user({"host": "192.0.2"})
+        ((key, field),) = form["data_schema"].items()
+        self.assertEqual(key.options["description"], {"suggested_value": "192.0.2"})
+        self.assertEqual(len(field["options"]), 1)
+        self.find.assert_awaited_once_with(flow.hass)
+
     async def test_gateway_is_added_without_a_trv(self):
         flow = ShellyBluTrvFlow()
         flow.hass = MagicMock()
@@ -620,7 +759,7 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
         order.attach_mock(flow.async_set_unique_id, "set_id")
         flow._abort_if_unique_id_configured = order.abort_if_known
         methods = {"methods": list(config_flow.REQUIRED_METHODS)}
-        client = MagicMock(gateway_info=AsyncMock(return_value=(methods, {"id": "shelly-1"}, {})))
+        client = MagicMock(gateway_info=AsyncMock(return_value=(methods, {"id": "shelly-1", "ver": "2.3.0"})))
         with patch.object(config_flow, "shared_client", return_value=client):
             result = await flow.async_step_user({"host": " 192.0.2.1 "})
         self.assertEqual((result["type"], result["data"]), ("create_entry", {"host": "192.0.2.1"}))
@@ -635,9 +774,11 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_gateway_problems_are_shown(self):
         complete = sorted(config_flow.REQUIRED_METHODS)
         for reply, errors in (
-            ({"return_value": ({"methods": complete[1:]}, {}, {})}, {"base": "missing_methods"}),
+            ({"return_value": ({"methods": complete[1:]}, {"ver": "2.3.0"})},
+             {"base": "missing_methods"}),
+            ({"return_value": ({"methods": []}, {"ver": "2.2.0"})}, {"base": "old_firmware"}),
             ({"side_effect": ShellyRpcError("refused")}, {"base": "cannot_connect"}),
-            ({"return_value": ({"methods": complete}, {"id": "shelly-1"}, {})}, None),
+            ({"return_value": ({"methods": complete}, {"id": "shelly-1", "ver": "2.3.0-beta1"})}, None),
         ):
             flow = ShellyBluTrvFlow()
             flow.hass = MagicMock()
@@ -645,9 +786,22 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(config_flow, "shared_client", return_value=client):
                 result = await flow.async_step_user({"host": "192.0.2.1"})
             self.assertEqual(result.get("errors"), errors)
+            if errors == {"base": "old_firmware"}:
+                self.assertEqual(result["description_placeholders"], {"firmware": "2.2.0"})
             if errors:  # the entered address stays in the form
                 (host,) = result["data_schema"]
                 self.assertEqual(host.options, {"description": {"suggested_value": "192.0.2.1"}})
+
+    async def test_device_without_ble_is_not_reported_as_unreachable(self):
+        async def rpc(method, params=None):
+            return {"Shelly.ListMethods": {"methods": []},
+                    "Shelly.GetDeviceInfo": {"id": "shelly-1", "ver": "2.3.0"}}[method]
+        client = ShellyClient(MagicMock(), "192.0.2.1")
+        client.rpc = rpc
+        with (patch.object(config_flow, "shared_client", return_value=client),
+              self.assertRaises(config_flow.UnsupportedGateway) as caught):
+            await config_flow.check_gateway(MagicMock(), "192.0.2.1")
+        self.assertEqual(caught.exception.args[0], "missing_methods")
 
     def test_trvs_are_subentries(self):
         self.assertEqual(ShellyBluTrvFlow.async_get_supported_subentry_types(MagicMock()),
@@ -741,6 +895,9 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         base = pathlib.Path(config_flow.__file__).parent
         texts = json.loads((base / "strings.json").read_text())
         self.assertEqual(texts, json.loads((base / "translations/en.json").read_text()))
+        self.assertEqual(set(texts["config"]["error"]), {
+            "cannot_connect", "missing_methods", "old_firmware", "invalid_host"})
+        self.assertIn("{firmware}", texts["config"]["error"]["old_firmware"])
         trv = texts["config_subentries"]["trv"]
         self.assertTrue(trv["entry_type"])
         self.assertEqual(set(trv["initiate_flow"]), {"user", "reconfigure"})

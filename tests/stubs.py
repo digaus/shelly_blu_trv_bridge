@@ -76,6 +76,8 @@ class FlowHandler:
 
 
 class ConfigFlow(FlowHandler):
+    _async_current_ids = MagicMock(return_value=set())
+    _async_current_entries = MagicMock(return_value=[])
     async_set_unique_id = AsyncMock()
     _abort_if_unique_id_configured = MagicMock()
 
@@ -115,6 +117,12 @@ _module("voluptuous", Schema=lambda schema: schema, Required=Marker, Optional=Ma
 _module("homeassistant")
 _module("homeassistant.components")
 _module("homeassistant.components.binary_sensor", BinarySensorEntity=Entity)
+_module("homeassistant.components.zeroconf", async_get_async_instance=AsyncMock())
+sys.modules["homeassistant.components"].zeroconf = sys.modules[
+    "homeassistant.components.zeroconf"]
+_module("zeroconf", IPVersion=MagicMock(V4Only="V4Only"),
+        BadTypeInNameException=type("BadTypeInNameException", (Exception,), {}))
+_module("zeroconf.asyncio", AsyncServiceInfo=MagicMock())
 _module("homeassistant.components.climate", ClimateEntity=Entity,
         ClimateEntityFeature=MagicMock(), HVACMode=MagicMock())
 _module("homeassistant.components.sensor", SensorEntity=Entity, SensorDeviceClass=MagicMock())
@@ -133,5 +141,7 @@ _module("homeassistant.helpers.device_registry", async_get=MagicMock())
 sys.modules["homeassistant.helpers"].device_registry = sys.modules[
     "homeassistant.helpers.device_registry"]
 _module("homeassistant.helpers.entity", DeviceInfo=DeviceInfo, EntityCategory=MagicMock())
+_module("homeassistant.helpers.selector", SelectSelectorMode=MagicMock(),
+        SelectOptionDict=dict, SelectSelectorConfig=dict, SelectSelector=lambda config: config)
 _module("homeassistant.helpers.update_coordinator", CoordinatorEntity=CoordinatorEntity,
         DataUpdateCoordinator=DataUpdateCoordinator, UpdateFailed=UpdateFailed)

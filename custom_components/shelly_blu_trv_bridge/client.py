@@ -91,8 +91,7 @@ class ShellyClient:
     async def gateway_info(self):
         methods = await self.rpc("Shelly.ListMethods")
         info = await self.rpc("Shelly.GetDeviceInfo")
-        status = await self.rpc("BLE.GetStatus")
-        return methods, info, status
+        return methods, info
 
     async def connections(self):
         return await self.rpc("BLE.Client.ListConnections")

@@ -6,6 +6,7 @@
   "issue_tracker": "https://github.com/digaus/shelly_blu_trv_bridge/issues",
   "codeowners": ["@digaus"],
   "config_flow": true,
+  "dependencies": ["zeroconf"],
   "iot_class": "local_polling",
   "integration_type": "hub",
   "requirements": []
