@@ -170,6 +170,31 @@ class SetupTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([method for method, _ in gateway.called("BTHome.")],
                          ["BTHome.AddDevice"])
 
+    async def refuse(self, refused, code):
+        """Add a TRV to a gateway that refuses one of the calls."""
+        gateway = FakeGateway()
+        answer = gateway.rpc
+
+        async def rpc(method, params):
+            result = await answer(method, params)
+            if refused == (method, params.get("config", {}).get("obj_id")):
+                raise ShellyRpcError("refused", code)
+            return result
+
+        gateway.rpc = rpc
+        await gateway.setup_trv(ADDR)
+        return [method for method, _ in gateway.called("BTHome.")]
+
+    async def test_what_the_gateway_adds_in_the_meantime_is_no_error(self):
+        """Seen on a real gateway: the battery sensor appeared after the components were read."""
+        for refused in (("BTHome.AddDevice", None), ("BTHome.AddSensor", 69),
+                        ("BTHome.AddSensor", 1)):
+            with self.subTest(refused):
+                self.assertEqual(await self.refuse(refused, -106),
+                                 ["BTHome.AddDevice"] + ["BTHome.AddSensor"] * 3)
+                with self.assertRaisesRegex(ShellyRpcError, "refused"):
+                    await self.refuse(refused, -103)
+
     async def test_changes_nothing_when_complete(self):
         gateway = FakeGateway(TRV)
         await gateway.setup_trv(ADDR)

@@ -19,6 +19,7 @@ from .const import (
 )
 
 DEVICE_NOT_FOUND = -104
+ALREADY_EXISTS = -106
 # All TRVs are polled at about the same time. One read of the gateway serves them all:
 # it drops connections when asked too much at once.
 SHARE_READ_SECONDS = 5
@@ -197,18 +198,24 @@ class ShellyClient:
                 TypeError, KeyError, AttributeError) as err:
             raise ShellyRpcError(f"{method}: {str(err) or type(err).__name__}") from err
 
+    async def _add(self, method: str, addr: str, **config) -> None:
+        try:
+            await self.rpc(method, {"config": {"addr": mac_address(addr), **config}})
+        except ShellyRpcError as err:
+            # The gateway can add a sensor by itself after its components were read.
+            if err.code != ALREADY_EXISTS:
+                raise
+
     async def setup_trv(self, addr: str) -> None:
         """Make the gateway keep the TRV's broadcast values. Adds only what is missing."""
         async with self._setup_lock:
             device, sensors = self._bthome(await self._components(), addr)
             if device is None:
-                await self.rpc("BTHome.AddDevice", {"config": {"addr": mac_address(addr)}})
+                await self._add("BTHome.AddDevice", addr)
                 _, sensors = self._bthome(await self._components(), addr)
             for obj_id, idx in (BTHOME_TARGET, BTHOME_CURRENT, BTHOME_BATTERY):
                 if (obj_id, idx) not in sensors:
-                    await self.rpc("BTHome.AddSensor", {
-                        "config": {"addr": mac_address(addr), "obj_id": obj_id, "idx": idx},
-                    })
+                    await self._add("BTHome.AddSensor", addr, obj_id=obj_id, idx=idx)
             self._read = None  # an earlier read does not contain the TRV yet
 
     async def read_trv(self, addr: str) -> TrvState:
