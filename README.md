@@ -7,15 +7,18 @@ This **unofficial** Home Assistant custom integration connects a Shelly BLU TRV 
 
 Requirements: Home Assistant 2026.11 or newer, and a gateway with firmware 2.3.0 or newer that supports BTHome and the BLE GATT client (Gen4 devices: Matter mode, not Zigbee).
 
-## Install now (without a TRV)
+## Install
 
-1. Copy `custom_components/shelly_blu_trv_bridge` into your Home Assistant's `config/custom_components/` folder.
-2. Restart Home Assistant.
-3. Go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
-4. Enter your Shelly gateway IP.
-5. A diagnostic sensor for active BLE GATT connections will appear; `0` is normal without a TRV.
+**With HACS:** add `https://github.com/digaus/shelly_blu_trv_bridge` as a custom repository of the type *Integration*, and download **Shelly BLU TRV Bridge (Experimental)**.
 
-You **cannot** install this local ZIP directly into HACS: HACS/Marketplace custom repositories require a published GitHub repository. The folder structure is HACS-ready if you publish one.
+**Manually:** copy `custom_components/shelly_blu_trv_bridge` into the `config/custom_components/` folder of your Home Assistant.
+
+Then:
+
+1. Restart Home Assistant.
+2. Go to Settings > Devices & services > Add integration > **Shelly BLU TRV Bridge (Experimental)**.
+3. Enter the IP address of your Shelly gateway.
+4. A diagnostic sensor for active BLE GATT connections appears. `0` is normal without a TRV.
 
 ## Add BLU TRVs
 
@@ -47,3 +50,7 @@ To remove a TRV, delete it on the integration page. This also deletes its device
 - [Shelly BLU TRV GATT characteristics](https://shelly-api-docs.shelly.cloud/docs-ble/Devices/BLU_ZB/trv/)
 - [Shelly BTHome components](https://shelly-api-docs.shelly.cloud/gen2/DynamicComponents/BTHome/)
 - [HACS repository format](https://hacs.dev/docs/publish/integration/)
+
+### License
+
+[MIT](LICENSE). This project is not affiliated with or endorsed by Shelly.
