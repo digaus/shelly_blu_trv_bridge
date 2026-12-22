@@ -118,7 +118,11 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
     """Add a TRV to the gateway ("user"), or pair an existing one ("reconfigure")."""
 
     def __init__(self):
-        self._found: dict[str, tuple[str, int]] | None = None
+        self._scan: asyncio.Task | None = None
+        self._searching = False
+        self._found: dict[str, tuple[str, int]] = {}
+        self._ready = asyncio.Event()  # a new TRV was found, or the search is over
+        self._search_error: ShellyRpcError | None = None
         self._input: dict[str, str] = {}
         self._task: asyncio.Task | None = None
         self._error: ShellyRpcError | None = None
@@ -142,48 +146,92 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
         return self.async_show_progress_done(next_step_id=done)
 
     def _error_text(self) -> dict[str, str]:
-        return {"error": str(self._error or "")}
+        return {"error": str(self._error or self._search_error or "")}
+
+    def _known(self) -> set[str]:
+        return {trv.unique_id for trv in self._get_entry().subentries.values()}
+
+    def _new_trvs(self) -> list[tuple[str, str]]:
+        """Address and label of the found TRVs, the one with the strongest signal first."""
+        known = self._known()
+        return [(addr, f"{name} ({addr}, {rssi} dBm)") for addr, (name, rssi)
+                in sorted(self._found.items(), key=lambda trv: trv[1][1], reverse=True)
+                if mac_address(addr) not in known]
 
     async def _search(self):
-        self._found = {}
-        self._found = await self._client().find_trvs()
+        """Goes on in the background while the TRVs found so far can be chosen."""
+        try:
+            await self._client().find_trvs(self._found, self._update_list)
+        except ShellyRpcError as err:
+            self._search_error = err
+        finally:
+            self._searching = False
+            self._update_list()
+
+    @callback
+    def _update_list(self):
+        if self._searching and not self._new_trvs():
+            return
+        self._ready.set()
+        # Reloading a form clears what was entered, so only the list is reloaded.
+        if self.cur_step and self.cur_step["step_id"] == "found":
+            self.async_notify_flow_changed()
+
+    @callback
+    def async_remove(self):
+        """The dialog was closed or is done."""
+        if self._scan:
+            self._scan.cancel()
 
     async def async_step_searching(self, user_input=None):
-        """The gateway listens for TRVs for 40 seconds."""
-        return await self._progress("searching", self._search, done="user", failed="user")
+        """Wait for the first new TRV, or for the end of the search."""
+        return await self._progress("searching", self._ready.wait, done="user", failed="user")
+
+    async def async_step_found(self, user_input=None):
+        """Like the step "user", but its text says that the search is still running."""
+        return await self.async_step_user(user_input)
 
     async def async_step_user(self, user_input=None):
-        if self._found is None:
+        if self._scan is None:
+            self._searching = True
+            self._scan = self.hass.async_create_background_task(
+                self._search(), "search for BLU TRVs")
+        if not self._ready.is_set():
             return await self.async_step_searching()
-        errors = {}
-        known = {trv.unique_id for trv in self._get_entry().subentries.values()}
-        found = [(addr, f"{name} ({addr}, {rssi} dBm)") for addr, (name, rssi)
-                 in sorted(self._found.items(), key=lambda trv: trv[1][1], reverse=True)
-                 if mac_address(addr) not in known]
-        if user_input is None:
-            if self._error:
-                errors["base"] = "adding_failed" if self._input else "search_failed"
-            elif not found:
-                errors["base"] = "no_trv_found"
-        else:
-            addr = user_input[CONF_TRV_ADDR].strip().lower()
-            self._input = {CONF_NAME: user_input[CONF_NAME].strip(), CONF_TRV_ADDR: addr}
+        errors, found = {}, self._new_trvs()
+        if user_input is not None:
+            addr = self._input[CONF_TRV_ADDR] = user_input[CONF_TRV_ADDR].strip().lower()
             if not ADDR_PATTERN.fullmatch(addr):
                 errors[CONF_TRV_ADDR] = "invalid_address"
-            elif mac_address(addr) in known:
+            elif mac_address(addr) in self._known():
                 errors[CONF_TRV_ADDR] = "already_added"
             else:
-                return await self.async_step_adding()
+                self._scan.cancel()
+                return await self.async_step_name()
+        elif self._error:
+            errors["base"] = "adding_failed"
+        elif not found:
+            errors["base"] = "search_failed" if self._search_error else "no_trv_found"
         only = found[0][0] if len(found) == 1 else None
         schema = vol.Schema({
-            vol.Required(CONF_NAME, default=self._input.get(CONF_NAME, "BLU TRV")): str,
             vol.Required(CONF_TRV_ADDR, description={
                 "suggested_value": self._input.get(CONF_TRV_ADDR, only)}): choice(found),
         })
         return self.async_show_form(
-            step_id="user", data_schema=schema, errors=errors,
+            step_id="found" if self._searching else "user", data_schema=schema, errors=errors,
             description_placeholders=self._error_text(),
         )
+
+    async def async_step_name(self, user_input=None):
+        if user_input is not None:
+            # The list was refreshed while it was submitted, so it is still shown.
+            if CONF_TRV_ADDR in user_input:
+                return await self.async_step_user(user_input)
+            self._input[CONF_NAME] = user_input[CONF_NAME].strip()
+            return await self.async_step_adding()
+        return self.async_show_form(step_id="name", data_schema=vol.Schema({
+            vol.Required(CONF_NAME, default=self._input.get(CONF_NAME, "BLU TRV")): str,
+        }, extra=vol.ALLOW_EXTRA))
 
     async def async_step_adding(self, user_input=None):
         """The gateway looks for the TRV for about 30 seconds."""

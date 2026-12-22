@@ -56,6 +56,8 @@ class ConfigEntry:
 
 
 class FlowHandler:
+    cur_step = None
+
     def __init_subclass__(cls, **kwargs):
         pass
 
@@ -95,6 +97,14 @@ class Marker(str):
         return marker
 
 
+class Schema(dict):
+    """A voluptuous schema that remembers whether it accepts further fields."""
+
+    def __init__(self, fields, extra=None):
+        super().__init__(fields)
+        self.extra = extra
+
+
 HomeAssistantError = type("HomeAssistantError", (Exception,), {})
 
 
@@ -113,7 +123,7 @@ ConfigEntryNotReady = type("ConfigEntryNotReady", (HomeAssistantError,), {})
 
 _module("aiohttp", ClientError=type("ClientError", (Exception,), {}),
         ClientSession=object, ClientTimeout=lambda total: total)
-_module("voluptuous", Schema=lambda schema: schema, Required=Marker, Optional=Marker)
+_module("voluptuous", ALLOW_EXTRA="allow", Schema=Schema, Required=Marker, Optional=Marker)
 _module("homeassistant")
 _module("homeassistant.components")
 _module("homeassistant.components.binary_sensor", BinarySensorEntity=Entity)

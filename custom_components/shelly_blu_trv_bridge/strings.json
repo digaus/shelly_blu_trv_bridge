@@ -27,20 +27,33 @@
         "reconfigure": "Pair BLU TRV"
       },
       "step": {
+        "searching": {
+          "title": "Add a BLU TRV"
+        },
+        "found": {
+          "title": "Add a BLU TRV",
+          "description": "⏳ **The search is still running.** More TRVs appear here by themselves. As soon as yours is in the list, you can choose it and submit.",
+          "data": {
+            "trv_addr": "BLU TRV or Bluetooth address"
+          }
+        },
         "user": {
           "title": "Add a BLU TRV",
-          "description": "Choose a TRV that the gateway has found, the one with the strongest signal comes first, or enter the Bluetooth address of another one. It is then added to the BTHome devices of the gateway. This takes about 30 seconds.",
+          "description": "Choose a TRV that the gateway has found, the one with the strongest signal comes first, or enter the Bluetooth address of another one.",
           "data": {
-            "name": "Name",
             "trv_addr": "BLU TRV or Bluetooth address"
+          }
+        },
+        "name": {
+          "title": "Add a BLU TRV",
+          "description": "After you submit, the gateway adds the TRV to its BTHome devices. This takes about 30 seconds.",
+          "data": {
+            "name": "Name"
           }
         },
         "reconfigure": {
           "title": "Pair the BLU TRV",
           "description": "Pairing is only needed to set the temperature.\n\nPress the reset button next to the battery cover of the TRV **once, briefly**. Then submit right away. Pressing it three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV."
-        },
-        "searching": {
-          "title": "Add a BLU TRV"
         },
         "adding": {
           "title": "Add a BLU TRV"
@@ -59,7 +72,7 @@
         "pairing_failed": "Pairing failed: {error}"
       },
       "progress": {
-        "searching": "The gateway is searching for TRVs. This takes 40 seconds.",
+        "searching": "The gateway is searching for TRVs. This can take up to 40 seconds.",
         "adding": "The gateway is adding the TRV. This takes about 30 seconds.",
         "pairing": "The gateway is pairing with the TRV. This can take up to a minute. If a temperature is being set at the moment, that finishes first."
       },

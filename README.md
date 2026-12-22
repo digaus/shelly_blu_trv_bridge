@@ -31,8 +31,8 @@ Requirements: Home Assistant 2026.11 or newer, and a mains-powered Gen3 or Gen4 
 
 The dialog for the first TRV opens right after the gateway was added. For every further TRV, go to Settings > Devices & services > **Shelly BLU TRV Bridge (Experimental)** and choose **Add BLU TRV**. Home Assistant offers this only there, not on the gateway's device page.
 
-1. The gateway searches for TRVs for 40 seconds.
-2. Choose your TRV and give it a name. If there are several, the one with the strongest signal comes first. TRVs of your neighbors can be in the list too. If yours is missing, choose **Add BLU TRV** to search again, if needed with the TRV closer to the gateway, or enter its Bluetooth address. Adding it takes about 30 seconds.
+1. The gateway searches for TRVs for 40 seconds. The list appears with the first one, and you can choose yours right away while others are still being added. The one with the strongest signal comes first. TRVs of your neighbors can be in the list too. If yours is missing in the end, choose **Add BLU TRV** to search again, if needed with the TRV closer to the gateway, or enter its Bluetooth address.
+2. Give the TRV a name. Adding it takes about 30 seconds.
 3. The thermostat shows the target and room temperature, and sensors for battery and pairing appear.
 4. To set the temperature, open the TRV's menu on the integration page, choose **Pair BLU TRV**, and follow the instructions. This can take up to a minute. The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
 
