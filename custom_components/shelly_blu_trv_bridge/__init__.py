@@ -10,7 +10,7 @@ from .client import shared_client
 from .const import CONF_TRV_ADDR, DOMAIN
 from .coordinator import BridgeConfigEntry, BridgeData, TrvCoordinator
 
-PLATFORMS = ["binary_sensor", "climate", "sensor"]
+PLATFORMS = ["binary_sensor", "button", "climate", "sensor"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BridgeConfigEntry) -> bool:

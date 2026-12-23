@@ -10,10 +10,11 @@ import stubs
 
 import custom_components.shelly_blu_trv_bridge as bridge
 from custom_components.shelly_blu_trv_bridge import (
-    binary_sensor, client as client_module, climate, config_flow, discovery,
+    binary_sensor, button, client as client_module, climate, config_flow, discovery,
     sensor as sensor_platform,
 )
 from custom_components.shelly_blu_trv_bridge.binary_sensor import TrvPaired
+from custom_components.shelly_blu_trv_bridge.button import TrvPair
 from custom_components.shelly_blu_trv_bridge.client import (
     ShellyClient, ShellyRpcError, TrvState, shared_client,
 )
@@ -352,6 +353,48 @@ class PairTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, ["BLE.Client.Bond", "BLE.Client.Disconnect"])
 
 
+class RepeatedPairTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.gateway = FakeGateway(TRV)
+        answer, self.bonded = self.gateway.rpc, asyncio.get_running_loop().create_future()
+
+        async def rpc(method, params=None):
+            if method == "BLE.Client.Bond":
+                self.gateway.calls.append((method, params))
+                return await self.bonded
+            return await answer(method, params)
+
+        self.gateway.rpc = rpc
+
+    async def test_second_pairing_of_a_trv_is_refused_while_one_runs(self):
+        """The button shows no progress, and the dialog can be open too."""
+        first = asyncio.create_task(self.gateway.pair(ADDR))
+        await asyncio.sleep(0.01)
+        with self.assertRaisesRegex(ShellyRpcError, "already running"):
+            await asyncio.wait_for(self.gateway.pair(ADDR), 0.1)
+        self.assertEqual(len(self.gateway.called("BLE.Client.Bond")), 1)
+        other = asyncio.create_task(self.gateway.pair(OTHER))  # waits for its turn
+        self.bonded.set_result({})
+        await asyncio.gather(first, other)
+        await self.gateway.pair(ADDR)
+
+    async def test_pairing_can_be_repeated_after_a_failure(self):
+        self.bonded.set_exception(ShellyRpcError("timeout", -104))
+        for _ in range(2):
+            with self.assertRaisesRegex(ShellyRpcError, "timeout"):
+                await self.gateway.pair(ADDR)
+
+    async def test_result_is_not_taken_from_an_earlier_read(self):
+        unpaired = device(ADDR)
+        unpaired["status"]["paired"] = False
+        self.gateway.components = [unpaired]
+        self.assertFalse((await self.gateway.read_trv(ADDR)).paired)
+        self.gateway.components = [device(ADDR)]
+        self.bonded.set_result({})
+        await self.gateway.pair(ADDR)
+        self.assertTrue((await self.gateway.read_trv(ADDR)).paired)
+
+
 class LimitTest(unittest.IsolatedAsyncioTestCase):
     """Limits of the gateway: two connections, one device added at a time."""
 
@@ -647,9 +690,35 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         coordinator = self.coordinator()
         self.assertEqual(coordinator.device_info["name"], "Kitchen")
         self.assertIn("Kitchen", coordinator.name)
-        entities = [cls(coordinator, MagicMock()) for cls in (BluTrv, TrvBattery, TrvPaired)]
-        self.assertEqual([entity._attr_name for entity in entities], [None, "Battery", "Paired"])
+        entities = [cls(coordinator, MagicMock()) for cls in (BluTrv, TrvBattery, TrvPaired, TrvPair)]
+        self.assertEqual([entity._attr_name for entity in entities], [
+            None, "Battery", "Paired", "Pair"])
         self.assertTrue(all(entity._attr_has_entity_name for entity in entities))
+
+    async def test_pair_button_pairs_and_shows_the_result(self):
+        coordinator = self.coordinator()
+        coordinator.client.pair, order = AsyncMock(), MagicMock()
+        order.attach_mock(coordinator.client.pair, "pair")
+        order.attach_mock(coordinator.async_refresh, "refresh")
+        coordinator.addr = ADDR + ",p"
+        pair = TrvPair(coordinator, MagicMock(entry_id="entry"))
+        self.assertEqual(pair._attr_unique_id, f"entry_{ADDR}_pair")
+        self.assertIs(pair._attr_device_info, coordinator.device_info)
+        await pair.async_press()
+        self.assertEqual(order.mock_calls, [call.pair(ADDR + ",p"), call.refresh()])
+
+    async def test_pair_button_names_the_reason_and_can_be_pressed_again(self):
+        coordinator = self.coordinator()
+        pair = TrvPair(coordinator, MagicMock())
+        for error, text in ((ShellyRpcError("timeout", -104), "reset button"),
+                            (ShellyRpcError("rejected", 517), "rejected")):
+            coordinator.client.pair = AsyncMock(side_effect=error)
+            with self.assertRaisesRegex(ShellyRpcError, text):
+                await pair.async_press()
+        coordinator.async_refresh.assert_not_awaited()
+        coordinator.client.pair = AsyncMock()
+        await pair.async_press()
+        coordinator.async_refresh.assert_awaited_once_with()
 
     def test_thermostat_offers_a_target_temperature(self):
         self.assertIs(BluTrv._attr_supported_features,
@@ -671,7 +740,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(bridge.dr, "async_get", return_value=registry):
             self.assertTrue(await bridge.async_setup_entry(hass, entry))
         hass.config_entries.async_forward_entry_setups.assert_awaited_once_with(
-            entry, ["binary_sensor", "climate", "sensor"])
+            entry, ["binary_sensor", "button", "climate", "sensor"])
         return entry
 
     async def added(self, platform, entry):
@@ -691,6 +760,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
                          [(GatewayConnections, None, None)])
         self.assertEqual(await self.added(climate, entry), [])
         self.assertEqual(await self.added(binary_sensor, entry), [])
+        self.assertEqual(await self.added(button, entry), [])
 
     async def test_every_trv_gets_its_own_entities_and_device(self):
         entry = await self.setup_entry({"Kitchen": ADDR, "Bath": OTHER})
@@ -701,7 +771,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
             trv.async_refresh.assert_awaited_once()
             self.assertEqual(trv.device_info["via_device_id"], "gateway-id")
         for platform, entity in ((sensor_platform, TrvBattery), (climate, BluTrv),
-                                 (binary_sensor, TrvPaired)):
+                                 (binary_sensor, TrvPaired), (button, TrvPair)):
             added = [item for item in await self.added(platform, entry) if item[1]]
             self.assertEqual(added, [(entity, kitchen, "sub-Kitchen"), (entity, bath, "sub-Bath")])
 
@@ -731,7 +801,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
         self.assertTrue(await bridge.async_unload_entry(hass, entry))
         hass.config_entries.async_unload_platforms.assert_awaited_once_with(
-            entry, ["binary_sensor", "climate", "sensor"])
+            entry, ["binary_sensor", "button", "climate", "sensor"])
 
 
 class FakeServiceInfo:

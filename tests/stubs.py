@@ -127,6 +127,7 @@ _module("voluptuous", ALLOW_EXTRA="allow", Schema=Schema, Required=Marker, Optio
 _module("homeassistant")
 _module("homeassistant.components")
 _module("homeassistant.components.binary_sensor", BinarySensorEntity=Entity)
+_module("homeassistant.components.button", ButtonEntity=Entity)
 _module("homeassistant.components.zeroconf", async_get_async_instance=AsyncMock())
 sys.modules["homeassistant.components"].zeroconf = sys.modules[
     "homeassistant.components.zeroconf"]

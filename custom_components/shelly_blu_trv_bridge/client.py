@@ -63,6 +63,7 @@ class ShellyClient:
         # The gateway adds one device at a time and rejects further requests.
         self._setup_lock = asyncio.Lock()
         self._waiting_writes: Counter[str] = Counter()  # by address
+        self._pairing: set[str] = set()  # addresses
         self._read: asyncio.Task | None = None
         self._read_started = 0.0
 
@@ -239,11 +240,18 @@ class ShellyClient:
 
     async def pair(self, addr: str) -> None:
         """Pair the gateway with the TRV, which must be in pairing mode."""
-        async with self._connection_lock:
-            try:
-                await self.rpc("BLE.Client.Bond", {"addr": addr, "idle_timeout_ms": 10000})
-            finally:  # also when the dialog is closed: the gateway would keep trying
-                await self._release(addr)
+        if addr in self._pairing:  # by the dialog or the button
+            raise ShellyRpcError("Pairing is already running. It can take up to a minute")
+        self._pairing.add(addr)
+        try:
+            async with self._connection_lock:
+                try:
+                    await self.rpc("BLE.Client.Bond", {"addr": addr, "idle_timeout_ms": 10000})
+                finally:  # also when the dialog is closed: the gateway would keep trying
+                    await self._release(addr)
+        finally:
+            self._pairing.discard(addr)
+        self._read = None  # an earlier read says that the TRV is not paired
 
     async def _release(self, addr: str) -> None:
         """Close the connection now instead of after the idle time."""

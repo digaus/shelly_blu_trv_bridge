@@ -33,8 +33,12 @@ The dialog for the first TRV opens right after the gateway was added. For every 
 
 1. The gateway searches for TRVs for 40 seconds. The list appears with the first one, and you can choose yours right away while others are still being added. The one with the strongest signal comes first. TRVs of your neighbors can be in the list too. If yours is missing in the end, choose **Add BLU TRV** to search again, if needed with the TRV closer to the gateway, or enter its Bluetooth address.
 2. Give the TRV a name. Adding it takes about 30 seconds.
-3. The thermostat shows the target and room temperature, and sensors for battery and pairing appear.
-4. To set the temperature, open the TRV's menu on the integration page, choose **Pair BLU TRV**, and follow the instructions. This can take up to a minute. The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
+3. The thermostat shows the target and room temperature, sensors for battery and pairing, and a button for pairing appear.
+4. To set the temperature, pair the gateway with the TRV. Press the reset button next to the battery cover of the TRV **once, briefly**, and then right away **Press** next to **Pair** on the TRV's device page in Home Assistant. Pressing the reset button three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV.
+
+   Pairing can take up to a minute. Home Assistant shows no progress, but the **Paired** sensor turns on when it is done, and an error is shown as a message. The gear icon next to the TRV on the integration page opens a dialog that does the same.
+
+   The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
 
 To remove a TRV, delete it on the integration page. This also deletes its device and entities in Home Assistant. The gateway keeps its BTHome device until you delete it there, for example with `BTHome.DeleteDevice`.
 
