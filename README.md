@@ -3,7 +3,7 @@
 This **unofficial** Home Assistant custom integration connects a Shelly BLU TRV through a regular mains-powered Shelly acting as gateway. Everything runs over the gateway's **local** RPC interface (HTTP, and a WebSocket for the search). No Shelly Cloud is used.
 
 - **Reading** uses the TRV's own BTHome broadcasts, which the gateway receives. The TRV is not contacted and does not have to be paired.
-- **Setting the temperature** opens a BLE connection from the gateway to the TRV. This needs pairing.
+- **Setting the temperature** and everything else that is stored in the TRV opens a BLE connection from the gateway to the TRV. This needs pairing.
 
 Requirements: Home Assistant 2026.11 or newer, and a mains-powered Gen3 or Gen4 Shelly with firmware 2.3.0 or newer as gateway (Gen4 devices: Matter mode, not Zigbee).
 
@@ -33,36 +33,78 @@ The dialog for the first TRV opens right after the gateway was added. For every 
 
 1. The gateway searches for TRVs for 40 seconds. The list appears with the first one, and you can choose yours right away while others are still being added. The one with the strongest signal comes first. TRVs of your neighbors can be in the list too. If yours is missing in the end, choose **Add BLU TRV** to search again, if needed with the TRV closer to the gateway, or enter its Bluetooth address.
 2. Give the TRV a name. Adding it takes about 30 seconds.
-3. The thermostat shows the target and room temperature, sensors for battery and pairing, and a button for pairing appear.
+3. The thermostat shows the target and room temperature. Sensors for battery and pairing and a button for pairing appear. The settings of the TRV stay unavailable until it is paired.
 4. To set the temperature, pair the gateway with the TRV. Press the reset button next to the battery cover of the TRV **once, briefly**, and then right away **Press** next to **Pair** on the TRV's device page in Home Assistant. Pressing the reset button three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV.
 
-   Pairing can take up to a minute. Home Assistant shows no progress, but the **Paired** sensor turns on when it is done, and an error is shown as a message. The gear icon next to the TRV on the integration page opens a dialog that does the same.
+   Pairing can take up to a minute. Home Assistant shows no progress, but the **Paired** sensor turns on when it is done, and an error is shown as a message. The gear icon next to the TRV on the integration page opens a menu, where **Pair with the gateway** does the same and explains the steps.
 
    The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
 
-To remove a TRV, delete it on the integration page. This also deletes its device and entities in Home Assistant. The gateway keeps its BTHome device until you delete it there, for example with `BTHome.DeleteDevice`.
+To remove a TRV, first switch it back to its own temperature sensor if you chose another one, see below. Then delete it on the integration page. This also deletes its device and entities in Home Assistant. The gateway keeps its BTHome device until you delete it there, for example with `BTHome.DeleteDevice`.
 
-### Features / limitations
+## Settings, boost and schedules
+
+All of this needs pairing. It appears on the TRV's device page shortly after that.
+
+- **Boost** is a preset of the thermostat. It opens the valve completely for the time set in **Boost duration**, at most 4 hours. Choose the preset "None" to end it early.
+- **Switches:** Child lock, Silent mode and Flip display. Accelerated heating and Power saving exist too, but are disabled at first.
+- **Temperature offset** corrects the TRV's own sensor.
+- **Calibrate** starts a calibration of the valve. It takes up to 10 seconds, and the result is read afterwards.
+- **Problem sensors:** Calibration, Mounting and Battery power turn on when the TRV reports that error. External temperature exists too, but is disabled at first.
+- **Schedule rules** shows how many rules are enabled in the TRV, and all rules as an attribute. Two actions change them:
+
+  ```yaml
+  action: shelly_blu_trv_bridge.set_schedule_rule
+  target:
+    entity_id: climate.living_room
+  data:
+    time: "07:00"
+    temperature: 21
+    days: [mon, tue, wed, thu, fri]
+  ```
+
+  This adds a rule. With `rule_id`, it replaces an existing one, and `enabled: false` turns it off. `shelly_blu_trv_bridge.remove_schedule_rule` removes the rule with the given `rule_id`. The TRV holds up to 10 rules and follows them without Home Assistant. According to Shelly, gateways regularly broadcast the time for devices that need it.
+
+The TRV does not broadcast any of this, and every read costs battery. So the integration reads it after pairing, after a restart of Home Assistant, with every change, and otherwise **once a day**. Errors and settings changed on the TRV itself can therefore be outdated. A boost started on the TRV is not shown, and cannot be ended from Home Assistant, until the next read. **Read settings** reads everything right away.
+
+## External temperature sensor
+
+The TRV measures close to the radiator. It can regulate by another sensor in the room instead. Click the gear icon next to the TRV on the integration page and choose **External temperature sensor**. You can choose from:
+
+- BTHome temperature sensors that are set up on the gateway, for example a Shelly BLU H&T. Add yours on the gateway first if it is missing.
+- Any temperature sensor in Home Assistant.
+
+Leave both fields empty to switch back to the TRV's own sensor.
+
+The integration sends the temperature when it has changed by at least 0.2 °C, at most every 5 minutes, and at least every 30 minutes. These are about 50 to 290 connections a day, so **the TRV's batteries will not last as long**. If the sensor has reported nothing for 2 hours, the TRV is switched back to its own sensor until there is a new value. This can also happen with a sensor that only reports changes, when the temperature stays the same. This only works while Home Assistant is running. Shelly does not document how long a TRV keeps using the last value without it.
+
+The thermostat's attribute `external_status` shows the state: `waiting`, `active`, `no value, own sensor used` or `switching back`.
+
+## Features / limitations
 
 - Several TRVs per gateway, each with target temperature, room temperature, battery level and pairing state. A TRV that does not respond does not make the others unavailable.
 - Values are read from the gateway every 30 seconds. TRVs that are due at about the same time share one read. This does not use the TRVs' batteries.
 - If the gateway is unreachable or has received no broadcast for 15 minutes, the TRV is unavailable. The reason is in the Home Assistant log.
 - The clocks of the gateway and Home Assistant must roughly match, because the age of a broadcast is calculated from them.
-- A new target temperature is verified by reading it back. The integration retries once if the TRV does not answer, so this can take up to two minutes. Setting temperatures and pairing run one after another, so a TRV that does not answer delays the others. If the temperature of a waiting TRV is changed again, only the newest value is set. Errors such as a missing pairing are shown in Home Assistant.
-- The gateway allows two BLE GATT client connections at once. The integration uses only one at a time, for setting temperatures and for pairing, and closes it right away. The other one stays free, for example for scripts.
+- A new target temperature is verified by reading it back. The integration retries once if the TRV does not answer, so this can take up to two minutes. Everything that contacts a TRV runs one after another, so a TRV that does not answer delays the others. If the temperature of a waiting TRV is changed again, only the newest value is set. Errors such as a missing pairing are shown in Home Assistant.
+- The gateway allows two BLE GATT client connections at once. The integration uses only one at a time and closes it right away. The other one stays free, for example for scripts.
 - The search finds TRVs by their Bluetooth name, which starts with `SBTR-`.
 - The gateway stores at most 20 pairings, including those with other devices.
-- No boost, schedules, Zigbee or cloud fallback.
+- The thermostat allows only temperatures between the minimum and maximum set in the TRV, and never less than 4 or more than 30 °C.
+- Schedule rules that set a valve position instead of a temperature are shown, but cannot be created.
+- No Zigbee or cloud fallback.
 - The gateway must be reachable over local HTTP RPC **without authentication**. Do not expose port 80 to the internet; use a trusted LAN.
-- This is a prototype. Reading has been tested with one real TRV and a gateway. **Pairing, setting the temperature and using several real TRVs have not been tested.**
+- This is a prototype. Reading has been tested with one real TRV and a gateway. **Pairing, setting the temperature, using several real TRVs, and everything under "Settings, boost and schedules" and "External temperature sensor" have not been tested on a real device.** They follow Shelly's documentation.
 
-### Sources
+## Sources
 
 - [Shelly BLE RPC/GATT client API](https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/BLE/)
 - [Shelly BLU TRV GATT characteristics](https://shelly-api-docs.shelly.cloud/docs-ble/Devices/BLU_ZB/trv/)
+- [Shelly BLU TRV schedules](https://shelly-api-docs.shelly.cloud/docs-ble/Devices/BLU_ZB/schedules)
+- [RPC over GATT](https://github.com/mongoose-os-libs/rpc-gatts), used to switch back to the TRV's own sensor
 - [Shelly BTHome components](https://shelly-api-docs.shelly.cloud/gen2/DynamicComponents/BTHome/)
 - [HACS repository format](https://hacs.dev/docs/publish/integration/)
 
-### License
+## License
 
 [MIT](LICENSE). This project is not affiliated with or endorsed by Shelly.

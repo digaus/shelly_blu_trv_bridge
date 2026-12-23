@@ -1,4 +1,4 @@
-"""Gateway setup, and adding and pairing its BLU TRVs."""
+"""Gateway setup, and adding, pairing and configuring its BLU TRVs."""
 from __future__ import annotations
 
 import asyncio
@@ -11,13 +11,15 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    EntityFilterSelectorConfig, EntitySelector, EntitySelectorConfig,
     SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode,
 )
 
 from .client import DEVICE_NOT_FOUND, ShellyRpcError, mac_address, shared_client
-from .const import CONF_TRV_ADDR, DOMAIN, REQUIRED_METHODS, SUBENTRY_TRV
+from .const import CONF_EXTERNAL_SENSOR, CONF_TRV_ADDR, DOMAIN, REQUIRED_METHODS, SUBENTRY_TRV
 from .discovery import find_gateways, firmware_supported
 
+CONF_GATEWAY_SENSOR, CONF_ENTITY = "gateway_sensor", "entity"
 ADDR_PATTERN = re.compile(r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?:,(?:p|rs|rn|rr))?$", re.I)
 
 
@@ -29,13 +31,13 @@ def valid_host(host: str) -> bool:
     return True
 
 
-def choice(options: list[tuple[str, str]], sort: bool = False):
+def choice(options: list[tuple[str, str]], sort: bool = False, other: bool = True):
     """A field for one of the values, given with their labels, or for any other text."""
     if not options:
         return str
     return SelectSelector(SelectSelectorConfig(
         options=[SelectOptionDict(value=value, label=label) for value, label in options],
-        custom_value=True, sort=sort, mode=SelectSelectorMode.DROPDOWN,
+        custom_value=other, sort=sort, mode=SelectSelectorMode.DROPDOWN,
     ))
 
 
@@ -115,7 +117,7 @@ class ShellyBluTrvFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class TrvFlow(config_entries.ConfigSubentryFlow):
-    """Add a TRV to the gateway ("user"), or pair an existing one ("reconfigure")."""
+    """Add a TRV to the gateway ("user"), or configure an existing one ("reconfigure")."""
 
     def __init__(self):
         self._scan: asyncio.Task | None = None
@@ -247,6 +249,9 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
         )
 
     async def async_step_reconfigure(self, user_input=None):
+        return self.async_show_menu(step_id="reconfigure", menu_options=["pair", "external"])
+
+    async def async_step_pair(self, user_input=None):
         """Explain how to start pairing mode, and show why the last attempt failed."""
         if user_input is not None:
             return await self.async_step_pairing()
@@ -255,7 +260,7 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             not_found = self._error.code == DEVICE_NOT_FOUND
             errors["base"] = "trv_not_found" if not_found else "pairing_failed"
         return self.async_show_form(
-            step_id="reconfigure", data_schema=vol.Schema({}), errors=errors,
+            step_id="pair", data_schema=vol.Schema({}), errors=errors,
             description_placeholders=self._error_text(),
         )
 
@@ -265,7 +270,43 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             "pairing",
             # Looked up only at the start: the TRV may be deleted in the meantime.
             lambda: self._client().pair(self._get_reconfigure_subentry().data[CONF_TRV_ADDR]),
-            done="paired", failed="reconfigure")
+            done="paired", failed="pair")
 
     async def async_step_paired(self, user_input=None):
         return self.async_abort(reason="paired")
+
+    async def async_step_external(self, user_input=None):
+        """Choose the sensor that the TRV regulates by. The coordinator does the rest."""
+        errors = {}
+        if user_input is not None:
+            chosen = list(user_input.values())
+            if len(chosen) < 2:
+                # The entry reloads itself when this changes. None: back to the TRV's own.
+                return self.async_update_and_abort(
+                    self._get_entry(), self._get_reconfigure_subentry(),
+                    data_updates={CONF_EXTERNAL_SENSOR: chosen[0] if chosen else None},
+                    reason="external_saved" if chosen else "own_sensor_saved")
+            errors["base"] = "only_one_sensor"
+        current = self._get_reconfigure_subentry().data.get(CONF_EXTERNAL_SENSOR) or ""
+        shown = user_input or {CONF_GATEWAY_SENSOR if "/" in current else CONF_ENTITY: current}
+        try:
+            sensors = await self._client().temperature_sensors()
+        except ShellyRpcError:
+            sensors = {}
+        known = self._known()
+        options = [
+            (key, sensor.name if sensor.value is None else f"{sensor.name} ({sensor.value} °C)")
+            for key, sensor in sensors.items() if key.split("/")[0] not in known]
+        if "/" in current and current not in dict(options):
+            options.append((current, current))
+        fields = {}
+        if options:
+            fields[vol.Optional(CONF_GATEWAY_SENSOR, description={
+                "suggested_value": shown.get(CONF_GATEWAY_SENSOR)})] = choice(
+                    options, sort=True, other=False)
+        fields[vol.Optional(CONF_ENTITY, description={
+            "suggested_value": shown.get(CONF_ENTITY) or None})] = EntitySelector(
+                EntitySelectorConfig(filter=EntityFilterSelectorConfig(
+                    domain="sensor", device_class="temperature")))
+        return self.async_show_form(
+            step_id="external", data_schema=vol.Schema(fields), errors=errors)

@@ -3,14 +3,38 @@ from __future__ import annotations
 
 import asyncio
 
+import voluptuous as vol
+
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import (
+    config_validation as cv, device_registry as dr, service,
+)
 
 from .client import shared_client
-from .const import CONF_TRV_ADDR, DOMAIN
+from .const import CONF_EXTERNAL_SENSOR, CONF_TRV_ADDR, DOMAIN
 from .coordinator import BridgeConfigEntry, BridgeData, TrvCoordinator
+from .settings import MAX_RULES
 
-PLATFORMS = ["binary_sensor", "button", "climate", "sensor"]
+PLATFORMS = ["binary_sensor", "button", "climate", "number", "sensor", "switch"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+RULE_ID = vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_RULES - 1))
+
+
+async def async_setup(hass: HomeAssistant, config) -> bool:
+    """Register the actions, which Home Assistant wants before any entry is loaded."""
+    for name, schema in (
+        ("set_schedule_rule", {
+            vol.Required("time"): cv.time,
+            vol.Required("temperature"): vol.All(vol.Coerce(float), vol.Range(min=4, max=30)),
+            vol.Optional("days"): vol.All(cv.weekdays, vol.Length(min=1)),
+            vol.Optional("enabled"): cv.boolean,
+            vol.Optional("rule_id"): RULE_ID,
+        }),
+        ("remove_schedule_rule", {vol.Required("rule_id"): RULE_ID}),
+    ):
+        service.async_register_platform_entity_service(
+            hass, DOMAIN, name, entity_domain="climate", schema=schema, func=f"async_{name}")
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BridgeConfigEntry) -> bool:
@@ -26,7 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: BridgeConfigEntry) -> bo
     )
     trvs = {
         subentry_id: TrvCoordinator(
-            hass, entry, client, subentry.data[CONF_TRV_ADDR], subentry.title, gateway.id)
+            hass, entry, client, subentry.data[CONF_TRV_ADDR], subentry.title, gateway.id,
+            subentry.data.get(CONF_EXTERNAL_SENSOR, ""))
         for subentry_id, subentry in entry.subentries.items()
     }
     # Not async_config_entry_first_refresh: one silent TRV must not take the others

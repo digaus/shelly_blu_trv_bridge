@@ -721,17 +721,17 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         coordinator.async_refresh.assert_awaited_once_with()
 
     def test_thermostat_offers_a_target_temperature(self):
-        self.assertIs(BluTrv._attr_supported_features,
-                      climate.ClimateEntityFeature.TARGET_TEMPERATURE)
+        self.assertIn(climate.ClimateEntityFeature.TARGET_TEMPERATURE,
+                      BluTrv._attr_supported_features)
 
     async def test_scenes_can_set_the_heat_mode(self):
         await BluTrv(self.coordinator(), MagicMock()).async_set_hvac_mode("heat")
 
 
 class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
-    async def setup_entry(self, trvs):
+    async def setup_entry(self, trvs, **data):
         entry = MagicMock(data={"host": "192.0.2.1"}, entry_id="entry", subentries={
-            f"sub-{title}": MagicMock(title=title, data={"trv_addr": addr})
+            f"sub-{title}": MagicMock(title=title, data={"trv_addr": addr, **data})
             for title, addr in trvs.items()})
         self.hass = hass = MagicMock(data={})
         hass.config_entries.async_forward_entry_setups = AsyncMock()
@@ -740,7 +740,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(bridge.dr, "async_get", return_value=registry):
             self.assertTrue(await bridge.async_setup_entry(hass, entry))
         hass.config_entries.async_forward_entry_setups.assert_awaited_once_with(
-            entry, ["binary_sensor", "button", "climate", "sensor"])
+            entry, ["binary_sensor", "button", "climate", "number", "sensor", "switch"])
         return entry
 
     async def added(self, platform, entry):
@@ -772,8 +772,15 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(trv.device_info["via_device_id"], "gateway-id")
         for platform, entity in ((sensor_platform, TrvBattery), (climate, BluTrv),
                                  (binary_sensor, TrvPaired), (button, TrvPair)):
-            added = [item for item in await self.added(platform, entry) if item[1]]
+            added = [item for item in await self.added(platform, entry) if item[0] is entity]
             self.assertEqual(added, [(entity, kitchen, "sub-Kitchen"), (entity, bath, "sub-Bath")])
+
+    async def test_choice_of_the_external_sensor_reaches_the_trv(self):
+        for data, sensor_id in (({}, ""), ({"external_sensor": None}, None),
+                                ({"external_sensor": "sensor.room"}, "sensor.room")):
+            entry = await self.setup_entry({"Kitchen": ADDR}, **data)
+            (trv,) = entry.runtime_data.trvs.values()
+            self.assertEqual(trv.external_sensor, sensor_id)
 
     async def test_all_trvs_and_dialogs_share_one_client(self):
         entry = await self.setup_entry({"Kitchen": ADDR, "Bath": OTHER})
@@ -801,7 +808,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
         self.assertTrue(await bridge.async_unload_entry(hass, entry))
         hass.config_entries.async_unload_platforms.assert_awaited_once_with(
-            entry, ["binary_sensor", "button", "climate", "sensor"])
+            entry, ["binary_sensor", "button", "climate", "number", "sensor", "switch"])
 
 
 class FakeServiceInfo:
@@ -1047,7 +1054,7 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         return await self.run_progress(flow, "name", self.INPUT, "adding", "setup_trv", error)
 
     async def pair(self, flow, error=None):
-        return await self.run_progress(flow, "reconfigure", {}, "pairing", "pair", error)
+        return await self.run_progress(flow, "pair", {}, "pairing", "pair", error)
 
     async def test_added_trv_becomes_a_subentry(self):
         self.assertEqual(await self.add(self.flow()), {
@@ -1083,7 +1090,7 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((form["type"], form["errors"]), ("form", {"trv_addr": error}))
 
     async def test_dialogs_start_without_an_error(self):
-        for step in ("user", "reconfigure"):
+        for step in ("user", "pair"):
             form = await getattr(self.flow({ADDR: ("SBTR-1", -50)}), f"async_step_{step}")()
             self.assertEqual((form["type"], form["step_id"], form["errors"]), ("form", step, {}))
 
@@ -1096,7 +1103,7 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         for error, key in ((ShellyRpcError("timeout", -104), "trv_not_found"),
                            (ShellyRpcError("rejected", 517), "pairing_failed")):
             form = await self.pair(flow, error)
-            self.assertEqual((form["step_id"], form["errors"]), ("reconfigure", {"base": key}))
+            self.assertEqual((form["step_id"], form["errors"]), ("pair", {"base": key}))
             self.assertEqual(form["description_placeholders"], {"error": str(error)})
         self.assertEqual((await self.pair(flow))["type"], "abort")
 
@@ -1111,17 +1118,21 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trv["entry_type"])
         self.assertEqual(set(trv["initiate_flow"]), {"user", "reconfigure"})
         self.assertEqual(set(trv["step"]), {
-            "searching", "found", "user", "name", "adding", "reconfigure", "pairing"})
+            "searching", "found", "user", "name", "adding", "reconfigure", "pair", "pairing",
+            "external"})
+        self.assertEqual(set(trv["step"]["reconfigure"]["menu_options"]), {"pair", "external"})
+        self.assertEqual(set(trv["step"]["external"]["data"]), {"gateway_sensor", "entity"})
         self.assertEqual(trv["step"]["found"]["data"], trv["step"]["user"]["data"])
         self.assertEqual(set(trv["step"]["user"]["data"]), {"trv_addr"})
         self.assertEqual(set(trv["step"]["name"]["data"]), {"name"})
         self.assertEqual(set(trv["error"]), {
             "invalid_address", "already_added", "adding_failed", "search_failed", "no_trv_found",
-            "trv_not_found", "pairing_failed"})
+            "trv_not_found", "pairing_failed", "only_one_sensor"})
         for error in ("adding_failed", "search_failed", "pairing_failed"):
             self.assertIn("{error}", trv["error"][error])
         self.assertEqual(set(trv["progress"]), {"searching", "adding", "pairing"})
-        self.assertEqual(set(trv["abort"]), {"paired", "already_configured"})
+        self.assertEqual(set(trv["abort"]), {
+            "paired", "already_configured", "external_saved", "own_sensor_saved"})
 
 
 class SearchTest(unittest.IsolatedAsyncioTestCase):

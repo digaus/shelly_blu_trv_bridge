@@ -1,21 +1,22 @@
-"""Gateway diagnostic count; works before owning a TRV."""
+"""Connections of the gateway, and battery and schedule rules of the TRVs."""
 from __future__ import annotations
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import PERCENTAGE
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .client import ShellyRpcError
 from .const import DOMAIN
-from .coordinator import TrvCoordinator
+from .entity import TrvEntity, TrvSettingEntity
+from .settings import SCHEDULES
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     data = entry.runtime_data
     async_add_entities([GatewayConnections(data.client, entry)])
     for subentry_id, trv in data.trvs.items():
-        async_add_entities([TrvBattery(trv, entry)], config_subentry_id=subentry_id)
+        async_add_entities([TrvBattery(trv, entry), TrvSchedule(trv, entry)],
+                           config_subentry_id=subentry_id)
 
 
 class GatewayConnections(SensorEntity):
@@ -43,18 +44,32 @@ class GatewayConnections(SensorEntity):
             self._attr_available = False
 
 
-class TrvBattery(CoordinatorEntity[TrvCoordinator], SensorEntity):
-    _attr_has_entity_name = True
+class TrvBattery(TrvEntity, SensorEntity):
+    _key = "battery"
     _attr_name = "Battery"
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_native_unit_of_measurement = PERCENTAGE
 
-    def __init__(self, coordinator, entry):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_{coordinator.mac}_battery"
-        self._attr_device_info = coordinator.device_info
-
     @property
     def native_value(self) -> int | None:
         return self.coordinator.data.battery if self.coordinator.data else None
+
+
+class TrvSchedule(TrvSettingEntity, SensorEntity):
+    """Counts the enabled rules that are stored in the TRV. The attribute has them all."""
+
+    _key = "schedule_rules"
+    _setting = SCHEDULES
+    _attr_name = "Schedule rules"
+    _attr_icon = "mdi:calendar-clock"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self) -> int | None:
+        return None if self._value is None else sum(rule.enabled for rule in self._value)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        return None if self._value is None else {
+            "rules": [rule.as_dict() for rule in self._value]}

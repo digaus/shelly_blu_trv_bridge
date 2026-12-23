@@ -1,0 +1,61 @@
+set_schedule_rule:
+  target:
+    entity:
+      integration: shelly_blu_trv_bridge
+      domain: climate
+  fields:
+    time:
+      required: true
+      example: "07:00:00"
+      selector:
+        time:
+    temperature:
+      required: true
+      example: 21
+      selector:
+        number:
+          min: 4
+          max: 30
+          step: 0.5
+          unit_of_measurement: "°C"
+          mode: box
+    days:
+      example: '["mon", "tue"]'
+      selector:
+        select:
+          multiple: true
+          translation_key: weekday
+          options:
+            - mon
+            - tue
+            - wed
+            - thu
+            - fri
+            - sat
+            - sun
+    enabled:
+      default: true
+      selector:
+        boolean:
+    rule_id:
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 9
+          mode: box
+
+remove_schedule_rule:
+  target:
+    entity:
+      integration: shelly_blu_trv_bridge
+      domain: climate
+  fields:
+    rule_id:
+      required: true
+      example: 0
+      selector:
+        number:
+          min: 0
+          max: 9
+          mode: box
