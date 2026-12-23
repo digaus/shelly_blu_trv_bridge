@@ -38,6 +38,7 @@ EXTERNAL_MIN_CHANGE = 0.2
 # The TRV goes back to its own sensor if the last measurement is older. Regulating by an
 # old low temperature would keep the valve open.
 EXTERNAL_LOST_SECONDS = 2 * 60 * 60
+EXTERNAL_JOB = "the external temperature"
 
 
 class TrvCoordinator(DataUpdateCoordinator[TrvState]):
@@ -111,6 +112,13 @@ class TrvCoordinator(DataUpdateCoordinator[TrvState]):
         settings = self.client.settings.get(self.mac)
         return settings is not None and settings.boost_active(time.monotonic())
 
+    def choose_external_sensor(self, sensor: str | None) -> None:
+        """Takes effect with the next update, which also corrects a transfer that still runs."""
+        self.external_sensor = sensor
+        self._not_before.pop(EXTERNAL_JOB, None)
+        self._failures[EXTERNAL_JOB] = 0
+        self.async_update_listeners()
+
     async def apply(self, method: str, *args) -> None:
         """Call a method of the client that also reads the settings, and show them."""
         try:
@@ -171,10 +179,12 @@ class TrvCoordinator(DataUpdateCoordinator[TrvState]):
     async def _update_external(self) -> None:
         """Let the TRV regulate by the chosen sensor, or by its own if that one is silent.
 
-        Nothing else sends an external temperature or takes it back. A change of the choice
-        reloads the entry, which first cancels what is still running for the old one.
+        Nothing else sends an external temperature or takes it back.
         """
-        measured = self.external_sensor and await self._measure(self.external_sensor)
+        sensor = self.external_sensor
+        measured = sensor and await self._measure(sensor)
+        if sensor != self.external_sensor:
+            return  # chosen meanwhile
         now, wanted = time.monotonic(), None
         if measured:
             self.client.measured_at[self.mac] = now - measured[1]
@@ -192,9 +202,8 @@ class TrvCoordinator(DataUpdateCoordinator[TrvState]):
                     now - since < EXTERNAL_MAX_SECONDS
                     and round(abs(wanted - current), 1) < EXTERNAL_MIN_CHANGE):
                 return
-        job = "the external temperature"
-        if self._may_start(job):
-            self._start(job, self.client.clear_external_temperature(self.addr)
+        if self._may_start(EXTERNAL_JOB):
+            self._start(EXTERNAL_JOB, self.client.clear_external_temperature(self.addr)
                         if wanted is None
                         else self.client.set_external_temperature(self.addr, wanted),
                         EXTERNAL_RETRY_SECONDS)

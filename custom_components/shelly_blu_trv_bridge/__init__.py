@@ -15,7 +15,7 @@ from .const import CONF_EXTERNAL_SENSOR, CONF_TRV_ADDR, DOMAIN
 from .coordinator import BridgeConfigEntry, BridgeData, TrvCoordinator
 from .settings import MAX_RULES
 
-PLATFORMS = ["binary_sensor", "button", "climate", "number", "sensor", "switch"]
+PLATFORMS = ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 RULE_ID = vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_RULES - 1))
 
@@ -63,7 +63,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: BridgeConfigEntry) -> bo
 
 
 async def _update_listener(hass: HomeAssistant, entry: BridgeConfigEntry) -> None:
-    hass.config_entries.async_schedule_reload(entry.entry_id)
+    """Reload the entry, but not for another external sensor.
+
+    A reload makes all TRVs unavailable for a moment. An automation that chooses a sensor
+    and then sets a temperature would lose the temperature.
+    """
+    trvs = entry.runtime_data.trvs if hasattr(entry, "runtime_data") else {}
+    changes = [
+        (trvs[subentry_id], sensor) for subentry_id, subentry in entry.subentries.items()
+        if subentry_id in trvs
+        and (sensor := subentry.data.get(CONF_EXTERNAL_SENSOR))
+        != (trvs[subentry_id].external_sensor or None)]
+    if changes and trvs.keys() == entry.subentries.keys():
+        for trv, sensor in changes:
+            trv.choose_external_sensor(sensor)
+    else:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: BridgeConfigEntry) -> bool:

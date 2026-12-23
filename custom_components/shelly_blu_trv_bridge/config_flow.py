@@ -281,7 +281,7 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
         if user_input is not None:
             chosen = list(user_input.values())
             if len(chosen) < 2:
-                # The entry reloads itself when this changes. None: back to the TRV's own.
+                # The listener of the entry tells the coordinator. None: the TRV's own.
                 return self.async_update_and_abort(
                     self._get_entry(), self._get_reconfigure_subentry(),
                     data_updates={CONF_EXTERNAL_SENSOR: chosen[0] if chosen else None},

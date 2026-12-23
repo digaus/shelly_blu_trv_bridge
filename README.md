@@ -69,12 +69,12 @@ The TRV does not broadcast any of this, and every read costs battery. So the int
 
 ## External temperature sensor
 
-The TRV measures close to the radiator. It can regulate by another sensor in the room instead. Click the gear icon next to the TRV on the integration page and choose **External temperature sensor**. You can choose from:
+The TRV measures close to the radiator. It can regulate by another sensor in the room instead. Choose it on the TRV's device page under **External sensor**. The list has:
 
 - BTHome temperature sensors that are set up on the gateway, for example a Shelly BLU H&T. Add yours on the gateway first if it is missing.
-- Any temperature sensor in Home Assistant.
+- Temperature sensors in Home Assistant that are in the same area as the TRV. Diagnostic ones, such as the temperature inside a device, are left out.
 
-Leave both fields empty to switch back to the TRV's own sensor.
+For any other temperature sensor in Home Assistant, click the gear icon next to the TRV on the integration page and choose **External temperature sensor**. To switch back, choose "TRV's own sensor" in the list, or leave both fields of the dialog empty.
 
 The integration sends the temperature when it has changed by at least 0.2 °C, at most every 5 minutes, and at least every 30 minutes. These are about 50 to 290 connections a day, so **the TRV's batteries will not last as long**. If the sensor has reported nothing for 2 hours, the TRV is switched back to its own sensor until there is a new value. This can also happen with a sensor that only reports changes, when the temperature stays the same. This only works while Home Assistant is running. Shelly does not document how long a TRV keeps using the last value without it.
 

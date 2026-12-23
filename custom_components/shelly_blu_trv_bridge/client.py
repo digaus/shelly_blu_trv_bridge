@@ -100,6 +100,7 @@ class ShellyClient:
         # What each TRV regulates by, and since when: an external temperature, or None for
         # its own sensor. Missing: not known. UNCONFIRMED: it was not possible to change it.
         self.external: dict[str, tuple[float | None, float]] = {}
+        self.sensors: dict[str, GatewaySensor] = {}  # as last read, see temperature_sensors
         self.measured_at: dict[str, float] = {}  # by the external sensor of each TRV
         self.not_before: dict[str, dict[str, float]] = {}  # pauses of failed transfers
         self._call_id = 0
@@ -266,7 +267,9 @@ class ShellyClient:
 
     async def read_trv(self, addr: str) -> TrvState:
         """Read the last broadcast values from the gateway, without contacting the TRV."""
-        device, sensors = self._bthome(await self._shared_components(), addr)
+        components = await self._shared_components()
+        self.sensors = self._temperature_sensors(components)
+        device, sensors = self._bthome(components, addr)
         if device is None:
             raise ShellyRpcError(f"TRV {mac_address(addr)} is not set up on the gateway. "
                                  "Remove it in Home Assistant and add it again")
@@ -284,9 +287,16 @@ class ShellyClient:
         )
 
     async def temperature_sensors(self) -> dict[str, GatewaySensor]:
-        """Return the temperature sensors of all BTHome devices that the gateway knows."""
+        """Return the temperature sensors of all BTHome devices that the gateway knows.
+
+        The key is the address, the object ID and the index.
+        """
+        return self._temperature_sensors(await self._shared_components())
+
+    @staticmethod
+    def _temperature_sensors(components: list[dict]) -> dict[str, GatewaySensor]:
         names, sensors = {}, {}
-        for component in await self._shared_components():
+        for component in components:
             config, status = component.get("config", {}), component.get("status", {})
             addr = config.get("addr", "").lower()
             if component["key"].startswith("bthomedevice:"):

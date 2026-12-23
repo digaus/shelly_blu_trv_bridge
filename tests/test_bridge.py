@@ -740,7 +740,7 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(bridge.dr, "async_get", return_value=registry):
             self.assertTrue(await bridge.async_setup_entry(hass, entry))
         hass.config_entries.async_forward_entry_setups.assert_awaited_once_with(
-            entry, ["binary_sensor", "button", "climate", "number", "sensor", "switch"])
+            entry, ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"])
         return entry
 
     async def added(self, platform, entry):
@@ -802,13 +802,39 @@ class EntrySetupTest(unittest.IsolatedAsyncioTestCase):
         await listener(hass, entry)
         self.assertEqual(hass.mock_calls, [call.config_entries.async_schedule_reload("entry")])
 
+    async def test_choice_of_another_sensor_does_not_reload_the_entry(self):
+        entry = await self.setup_entry({"Kitchen": ADDR, "Bath": OTHER})
+        (listener,) = entry.add_update_listener.call_args.args
+        kitchen, bath = entry.runtime_data.trvs.values()
+        reload = self.hass.config_entries.async_schedule_reload
+
+        async def store(**data):
+            reload.reset_mock()
+            entry.subentries["sub-Bath"].data = {"trv_addr": OTHER, **data}
+            await listener(self.hass, entry)
+            self.assertEqual(kitchen.external_sensor, "")
+            return bath.external_sensor
+
+        for sensor_id in ("sensor.a", "sensor.b", None):
+            self.assertEqual(await store(external_sensor=sensor_id), sensor_id)
+            reload.assert_not_called()
+        # Anything else can be another name, for example.
+        self.assertIsNone(await store(external_sensor=None))
+        reload.assert_called_once_with("entry")
+        del entry.subentries["sub-Kitchen"]  # both at once
+        self.assertIsNone(await store(external_sensor="sensor.a"))
+        reload.assert_called_once_with("entry")
+        del entry.runtime_data  # while the entry is being set up
+        await store(external_sensor="sensor.b")
+        reload.assert_called_once_with("entry")
+
     async def test_unload_unloads_all_platforms(self):
         hass, entry = MagicMock(), MagicMock()
         hass.config_entries = MagicMock(spec=["async_unload_platforms"])
         hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
         self.assertTrue(await bridge.async_unload_entry(hass, entry))
         hass.config_entries.async_unload_platforms.assert_awaited_once_with(
-            entry, ["binary_sensor", "button", "climate", "number", "sensor", "switch"])
+            entry, ["binary_sensor", "button", "climate", "number", "select", "sensor", "switch"])
 
 
 class FakeServiceInfo:

@@ -18,7 +18,7 @@ from test_bridge import ADDR, OTHER, FakeGateway, device, sensor
 
 import custom_components.shelly_blu_trv_bridge as bridge
 from custom_components.shelly_blu_trv_bridge import (
-    binary_sensor, button, climate, client as client_module, config_flow, number,
+    binary_sensor, button, climate, client as client_module, config_flow, number, select,
     sensor as sensor_platform, settings, switch,
 )
 from custom_components.shelly_blu_trv_bridge.client import ShellyRpcError, TrvState
@@ -712,7 +712,8 @@ class EntityTest(TrvCase):
         entry = MagicMock(entry_id="entry")
         entry.runtime_data.trvs = {"sub": coordinator}
         added = []
-        for platform in (binary_sensor, button, climate, number, sensor_platform, switch):
+        for platform in (
+                binary_sensor, button, climate, number, select, sensor_platform, switch):
             await platform.async_setup_entry(
                 MagicMock(), entry, lambda new, config_subentry_id=None: added.extend(
                     entity for entity in new if config_subentry_id == "sub"))
@@ -727,6 +728,7 @@ class EntityTest(TrvCase):
             "calibrate": "Calibrate", "read_settings": "Read settings",
             "not_calibrated": "Calibration", "not_mounted": "Mounting",
             "battery_low": "Battery power", "external_missing": "External temperature",
+            "external_sensor": "External sensor",
             "offset": "Temperature offset", "boost_time": "Boost duration",
             "schedule_rules": "Schedule rules", "child_lock": "Child lock",
             "silent_mode": "Silent mode", "flip_display": "Flip display",
@@ -750,7 +752,8 @@ class EntityTest(TrvCase):
 
     async def test_settings_are_unavailable_until_they_are_read(self):
         coordinator, entities = await self.shown()
-        known = {"trv", "battery", "paired", "pair", "calibrate", "read_settings"}
+        known = {"trv", "battery", "paired", "pair", "calibrate", "read_settings",
+                 "external_sensor"}
         self.assertEqual({key for key, entity in entities.items() if entity.available}, known)
         for key in ("child_lock", "not_mounted"):
             self.assertIsNone(entities[key].is_on)
@@ -1074,6 +1077,35 @@ class ExternalSensorTest(TrvCase):
         self.assertEqual(await self.poll(coordinator, 7201), 0)
         self.assertIsNone(BluTrv(coordinator, MagicMock()).extra_state_attributes)
 
+    async def test_new_choice_replaces_the_old_one_at_once(self):
+        coordinator = await self.start("sensor.room")
+        self.report(17)
+        self.report(22, entity="sensor.other")
+        self.trv.fail["Connect", None] = ShellyRpcError("not found", -104)
+        for _ in range(2):
+            with self.assertLogs(bridge.coordinator._LOGGER, "WARNING"):  # not a repetition
+                self.assertEqual(await self.poll(coordinator), 1)
+            coordinator.async_update_listeners.reset_mock()
+            coordinator.choose_external_sensor("sensor.other")
+            coordinator.async_update_listeners.assert_called_once_with()
+        self.trv.fail.clear()
+        self.assertEqual(await self.poll(coordinator), 1)
+        self.assertEqual(self.sent(), [22])
+
+    async def test_choice_during_a_measurement_is_not_mixed_up(self):
+        room = f"{OTHER}/69/0"
+        for new in ("sensor.room", None):
+            self.trv = FakeTrv()
+            coordinator = await self.start(room)
+
+            async def measure():
+                coordinator.choose_external_sensor(new)
+                return {room: client_module.GatewaySensor("Room", 17.0, time.time())}
+
+            self.trv.temperature_sensors = measure
+            self.assertEqual(await self.poll(coordinator), 0)
+            self.assertEqual(coordinator.external_sensor, new)
+
     async def test_late_transfer_of_an_old_choice_is_taken_back(self):
         old, new = await self.start("sensor.room"), await self.start(None)
         await self.poll(new)
@@ -1082,6 +1114,106 @@ class ExternalSensorTest(TrvCase):
         self.assertEqual(self.sent(), [17])
         await self.poll(new)
         self.assertEqual((self.switched_back(), new.external_status), (2, None))
+
+
+class ExternalSelectTest(TrvCase):
+    def select(self, chosen=""):
+        """The TRV is in the bathroom. The gateway also has a sensor called Hall."""
+        hall = sensor("ab:cd:ef:ab:cd:ef", 301, 0x45, 0, 18)
+        hall["config"]["name"] = "Hall"
+        self.trv.components += [device("ab:cd:ef:ab:cd:ef", 300), hall]
+        self.trv.sensors = self.trv._temperature_sensors(self.trv.components)
+        self.registry = {}
+        for entity, name, area, category, device_class in (
+            ("sensor.shelf", "Shelf", "bath", None, "temperature"),
+            ("sensor.door", "bath door", "bath", None, "temperature"),
+            ("sensor.chip", "Chip", "bath", "diagnostic", "temperature"),
+            ("sensor.air", "Air", "bath", None, "humidity"),
+            ("sensor.attic", "Attic", "attic", None, "temperature"),
+            ("sensor.nowhere", "No area", None, None, "temperature"),
+            ("sensor.yaml", "Not registered", None, None, "temperature"),
+        ):
+            state = MagicMock(entity_id=entity, attributes={"device_class": device_class})
+            state.name = name
+            self.states[entity] = state
+            if entity != "sensor.yaml":
+                self.registry[entity] = MagicMock(area=area, entity_category=category)
+        coordinator = self.coordinator(chosen)
+        subentry = MagicMock(unique_id=ADDR, data={"trv_addr": ADDR})
+        entry = MagicMock(entry_id="entry", subentries={"sub": subentry})
+        entity = select.TrvExternalSensor(coordinator, entry, subentry)
+        entity.hass, entity.registry_entry = coordinator.hass, MagicMock(area="bath")
+        entity.hass.states.async_all = lambda domain: [
+            state for key, state in self.states.items() if key.startswith(domain + ".")]
+        patcher = patch.object(
+            select.er, "async_get", return_value=MagicMock(async_get=self.registry.get))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.update = entity.hass.config_entries.async_update_subentry
+        return entity
+
+    async def test_sensors_of_the_gateway_and_of_the_area_are_offered(self):
+        entity = self.select()
+        self.assertEqual(entity.options, ["TRV's own sensor", "bath door", "Hall", "Shelf"])
+        self.assertEqual(entity.current_option, "TRV's own sensor")
+        for entity.registry_entry in (None, MagicMock(area=None)):
+            self.assertEqual(entity.options, ["TRV's own sensor", "Hall"])
+
+    async def test_current_choice_is_always_in_the_list(self):
+        for chosen, name in (("sensor.shelf", "Shelf"), ("sensor.attic", "Attic"),
+                             ("ab:cd:ef:ab:cd:ef/69/0", "Hall"), ("sensor.gone", "sensor.gone"),
+                             (None, "TRV's own sensor")):
+            entity = self.select(chosen)
+            self.assertEqual(entity.current_option, name)
+            self.assertIn(name, entity.options)
+        entity = self.select("sensor.attic")
+        del self.states["sensor.attic"]  # Home Assistant is starting
+        self.registry["sensor.attic"].legacy_name = "Attic"
+        self.assertEqual(entity.current_option, "Attic")
+
+    async def test_every_trv_stores_its_own_choice(self):
+        subentries = {key: MagicMock(unique_id=key, data={}) for key in ("one", "two")}
+        entry, added = MagicMock(entry_id="entry", subentries=subentries), {}
+        entry.runtime_data.trvs = {key: MagicMock(mac=key) for key in subentries}
+        await select.async_setup_entry(MagicMock(), entry, lambda new, config_subentry_id: (
+            added.update({config_subentry_id: entity for entity in new})))
+        for key, entity in added.items():
+            self.assertIs(entity._subentry, subentries[key])
+            self.assertIs(entity.coordinator, entry.runtime_data.trvs[key])
+        self.assertEqual(set(added), {"one", "two"})
+
+    async def test_choice_is_stored(self):
+        for chosen, option, stored in (
+            ("", "Shelf", "sensor.shelf"), ("sensor.shelf", "Hall", "ab:cd:ef:ab:cd:ef/69/0"),
+            ("sensor.shelf", "TRV's own sensor", None),
+        ):
+            entity = self.select(chosen)
+            await entity.async_select_option(option)
+            self.update.assert_called_once_with(entity._entry, entity._subentry, data={
+                "trv_addr": ADDR, "external_sensor": stored})
+        for chosen, option in (("sensor.shelf", "Shelf"), ("", "TRV's own sensor")):
+            entity = self.select(chosen)
+            await entity.async_select_option(option)
+            self.update.assert_not_called()
+        self.assertEqual(self.trv.called("BLE.Client."), [])
+
+    async def test_sensors_with_the_same_name_can_be_told_apart(self):
+        entity = self.select()
+        self.states["sensor.shelf"].name = "Hall"
+        self.states["sensor.door"].name = "TRV's own sensor"
+        self.assertEqual(entity.options, [
+            "TRV's own sensor", "Hall (ab:cd:ef:ab:cd:ef/69/0)", "Hall (sensor.shelf)",
+            "TRV's own sensor (sensor.door)"])
+        self.assertEqual(entity.current_option, "TRV's own sensor")
+        await entity.async_select_option("Hall (sensor.shelf)")
+        self.assertEqual(self.update.call_args.kwargs["data"]["external_sensor"], "sensor.shelf")
+
+    async def test_sensors_come_from_the_read_that_is_needed_anyway(self):
+        gateway = FakeGateway([device(ADDR), sensor(ADDR, 201, 0x45, 0, 21.5)])
+        self.assertEqual(gateway.sensors, {})
+        await gateway.read_trv(ADDR)
+        self.assertEqual(list(gateway.sensors), [f"{ADDR}/69/0"])
+        self.assertEqual(len(gateway.called("Shelly.GetComponents")), 1)
 
 
 class ExternalDialogTest(unittest.IsolatedAsyncioTestCase):
