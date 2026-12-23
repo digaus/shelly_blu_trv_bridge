@@ -1101,9 +1101,9 @@ class ExternalDialogTest(unittest.IsolatedAsyncioTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    async def fields(self, user_input=None):
-        form = await self.flow.async_step_external(user_input)
-        self.assertEqual((form["type"], form["step_id"]), ("form", "external"))
+    async def fields(self, user_input=None, step="external"):
+        form = await getattr(self.flow, f"async_step_{step}")(user_input)
+        self.assertEqual((form["type"], form["step_id"]), ("form", step))
         self.errors = form["errors"]
         return {str(field): (field.options["description"]["suggested_value"], selector)
                 for field, selector in form["data_schema"].items()}
@@ -1155,6 +1155,25 @@ class ExternalDialogTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.errors, {"base": "only_one_sensor"})
         self.assertEqual([shown for shown, _ in fields.values()], [self.room, "sensor.x"])
         self.assertNotIn("external_sensor", self.subentry.data)
+
+    async def test_new_trv_is_not_offered_its_own_sensor(self):
+        new = "cc:cc:cc:cc:cc:cc"
+        self.client.temperature_sensors.return_value[f"{new}/69/0"] = (
+            client_module.GatewaySensor("New TRV", 20.0, 0))
+        self.flow._input["trv_addr"] = new + ",p"
+        fields = await self.fields(step="sensor")
+        self.assertEqual((self.errors, list(fields)), ({}, ["gateway_sensor", "entity"]))
+        self.assertEqual([option["value"] for option in fields["gateway_sensor"][1]["options"]],
+                         [self.room, "x/69/0"])
+        self.assertEqual([shown for shown, _ in fields.values()], [None, None])
+
+    async def test_two_sensors_are_refused_while_adding(self):
+        self.flow._input["trv_addr"] = ADDR
+        fields = await self.fields(
+            {"gateway_sensor": self.room, "entity": "sensor.x"}, step="sensor")
+        self.assertEqual(self.errors, {"base": "only_one_sensor"})
+        self.assertEqual([shown for shown, _ in fields.values()], [self.room, "sensor.x"])
+        self.client.setup_trv.assert_not_called()
 
 
 class ActionTest(unittest.IsolatedAsyncioTestCase):

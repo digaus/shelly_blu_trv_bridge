@@ -46,9 +46,16 @@
         },
         "name": {
           "title": "Add a BLU TRV",
-          "description": "After you submit, the gateway adds the TRV to its BTHome devices. This takes about 30 seconds.",
           "data": {
             "name": "Name"
+          }
+        },
+        "sensor": {
+          "title": "External temperature sensor (optional)",
+          "description": "The TRV measures close to the radiator. If you choose another sensor in the room, the TRV regulates by that one as soon as it is paired. This uses more battery. **Leave this empty to use the TRV's own sensor.** You can change it later with the gear icon next to the TRV.\n\nAfter you submit, the gateway adds the TRV to its BTHome devices. This takes about 30 seconds.",
+          "data": {
+            "gateway_sensor": "BTHome sensor on the gateway",
+            "entity": "Temperature sensor in Home Assistant"
           }
         },
         "reconfigure": {

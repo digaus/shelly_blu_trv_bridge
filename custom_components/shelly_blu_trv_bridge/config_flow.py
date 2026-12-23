@@ -202,7 +202,10 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             return await self.async_step_searching()
         errors, found = {}, self._new_trvs()
         if user_input is not None:
-            addr = self._input[CONF_TRV_ADDR] = user_input[CONF_TRV_ADDR].strip().lower()
+            addr = user_input[CONF_TRV_ADDR].strip().lower()
+            if addr != self._input.get(CONF_TRV_ADDR):
+                self._input.pop(CONF_EXTERNAL_SENSOR, None)  # chosen for another TRV
+            self._input[CONF_TRV_ADDR] = addr
             if not ADDR_PATTERN.fullmatch(addr):
                 errors[CONF_TRV_ADDR] = "invalid_address"
             elif mac_address(addr) in self._known():
@@ -230,10 +233,19 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             if CONF_TRV_ADDR in user_input:
                 return await self.async_step_user(user_input)
             self._input[CONF_NAME] = user_input[CONF_NAME].strip()
-            return await self.async_step_adding()
+            return await self.async_step_sensor()
         return self.async_show_form(step_id="name", data_schema=vol.Schema({
             vol.Required(CONF_NAME, default=self._input.get(CONF_NAME, "BLU TRV")): str,
         }, extra=vol.ALLOW_EXTRA))
+
+    async def async_step_sensor(self, user_input=None):
+        """Offer to regulate by another sensor. Nothing chosen: the TRV keeps its own."""
+        if user_input is not None and len(user_input) < 2:
+            self._input[CONF_EXTERNAL_SENSOR] = next(iter(user_input.values()), "")
+            return await self.async_step_adding()
+        return await self._sensor_form(
+            "sensor", self._input[CONF_TRV_ADDR], self._input.get(CONF_EXTERNAL_SENSOR, ""),
+            user_input)
 
     async def async_step_adding(self, user_input=None):
         """The gateway looks for the TRV for about 30 seconds."""
@@ -243,9 +255,12 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
 
     async def async_step_added(self, user_input=None):
         addr = self._input[CONF_TRV_ADDR]
+        data = {CONF_TRV_ADDR: addr}
+        if sensor := self._input[CONF_EXTERNAL_SENSOR]:
+            data[CONF_EXTERNAL_SENSOR] = sensor
         return self.async_create_entry(
             title=self._input[CONF_NAME] or mac_address(addr),
-            data={CONF_TRV_ADDR: addr}, unique_id=mac_address(addr),
+            data=data, unique_id=mac_address(addr),
         )
 
     async def async_step_reconfigure(self, user_input=None):
@@ -277,23 +292,26 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
 
     async def async_step_external(self, user_input=None):
         """Choose the sensor that the TRV regulates by. The coordinator does the rest."""
-        errors = {}
-        if user_input is not None:
-            chosen = list(user_input.values())
-            if len(chosen) < 2:
-                # The entry reloads itself when this changes. None: back to the TRV's own.
-                return self.async_update_and_abort(
-                    self._get_entry(), self._get_reconfigure_subentry(),
-                    data_updates={CONF_EXTERNAL_SENSOR: chosen[0] if chosen else None},
-                    reason="external_saved" if chosen else "own_sensor_saved")
-            errors["base"] = "only_one_sensor"
-        current = self._get_reconfigure_subentry().data.get(CONF_EXTERNAL_SENSOR) or ""
-        shown = user_input or {CONF_GATEWAY_SENSOR if "/" in current else CONF_ENTITY: current}
+        trv = self._get_reconfigure_subentry()
+        if user_input is not None and len(user_input) < 2:
+            # The entry reloads itself when this changes. None: back to the TRV's own.
+            return self.async_update_and_abort(
+                self._get_entry(), trv,
+                data_updates={CONF_EXTERNAL_SENSOR: next(iter(user_input.values()), None)},
+                reason="external_saved" if user_input else "own_sensor_saved")
+        return await self._sensor_form(
+            "external", trv.data[CONF_TRV_ADDR], trv.data.get(CONF_EXTERNAL_SENSOR) or "",
+            user_input)
+
+    async def _sensor_form(self, step_id: str, addr: str, current: str, refused):
+        """Fields for a sensor of the gateway or of Home Assistant. Only one can be used."""
+        shown = refused or {CONF_GATEWAY_SENSOR if "/" in current else CONF_ENTITY: current}
         try:
             sensors = await self._client().temperature_sensors()
         except ShellyRpcError:
             sensors = {}
-        known = self._known()
+        # Not those of TRVs. The new one can still be on the gateway from an earlier time.
+        known = self._known() | {mac_address(addr)}
         options = [
             (key, sensor.name if sensor.value is None else f"{sensor.name} ({sensor.value} °C)")
             for key, sensor in sensors.items() if key.split("/")[0] not in known]
@@ -309,4 +327,5 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
                 EntitySelectorConfig(filter=EntityFilterSelectorConfig(
                     domain="sensor", device_class="temperature")))
         return self.async_show_form(
-            step_id="external", data_schema=vol.Schema(fields), errors=errors)
+            step_id=step_id, data_schema=vol.Schema(fields),
+            errors={"base": "only_one_sensor"} if refused else {})

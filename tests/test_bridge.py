@@ -1048,10 +1048,17 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         getattr(client, method).assert_awaited_once()
         return await getattr(flow, f"async_step_{done['step_id']}")()
 
-    async def add(self, flow, error=None):
+    async def add(self, flow, error=None, sensor=None):
         form = await flow.async_step_user(self.CHOICE)
         self.assertEqual((form["type"], form["step_id"]), ("form", "name"))
-        return await self.run_progress(flow, "name", self.INPUT, "adding", "setup_trv", error)
+        client = MagicMock(temperature_sensors=AsyncMock(return_value={}))
+        with patch.object(config_flow, "shared_client", return_value=client):
+            self.sensor_form = await flow.async_step_name(self.INPUT)
+        self.assertEqual((self.sensor_form["type"], self.sensor_form["step_id"],
+                          self.sensor_form["errors"]), ("form", "sensor", {}))
+        client.setup_trv.assert_not_called()
+        return await self.run_progress(
+            flow, "sensor", sensor or {}, "adding", "setup_trv", error)
 
     async def pair(self, flow, error=None):
         return await self.run_progress(flow, "pair", {}, "pairing", "pair", error)
@@ -1061,6 +1068,28 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
             "type": "create_entry", "title": "Kitchen", "unique_id": ADDR,
             "data": {"trv_addr": ADDR + ",p"}})
         self.assertEqual(self.sent_to, (ADDR + ",p",))
+
+    async def test_sensor_chosen_while_adding_is_stored_with_the_trv(self):
+        for sensor in ({"entity": "sensor.x"}, {"gateway_sensor": f"{OTHER}/69/0"}):
+            result = await self.add(self.flow(), sensor=sensor)
+            self.assertEqual((result["type"], result["data"]), ("create_entry", {
+                "trv_addr": ADDR + ",p", "external_sensor": next(iter(sensor.values()))}))
+
+    async def test_failed_adding_keeps_the_sensor_until_it_is_cleared(self):
+        flow = self.flow()
+        await self.add(flow, ShellyRpcError("refused"), {"entity": "sensor.x"})
+        result = await self.add(flow)
+        (entity,) = self.sensor_form["data_schema"]
+        self.assertEqual(entity.options["description"], {"suggested_value": "sensor.x"})
+        self.assertEqual(result["data"], {"trv_addr": ADDR + ",p"})
+
+    async def test_sensor_is_not_suggested_for_another_trv(self):
+        flow = self.flow()
+        await self.add(flow, ShellyRpcError("refused"), {"entity": "sensor.x"})
+        with patch.object(self, "CHOICE", {"trv_addr": "cc:cc:cc:cc:cc:cc"}):
+            await self.add(flow)
+        (entity,) = self.sensor_form["data_schema"]
+        self.assertEqual(entity.options["description"], {"suggested_value": None})
 
     async def test_trv_without_a_name_is_named_after_its_address(self):
         with patch.dict(self.INPUT, name=" "):
@@ -1118,10 +1147,11 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trv["entry_type"])
         self.assertEqual(set(trv["initiate_flow"]), {"user", "reconfigure"})
         self.assertEqual(set(trv["step"]), {
-            "searching", "found", "user", "name", "adding", "reconfigure", "pair", "pairing",
+            "searching", "found", "user", "name", "sensor", "adding", "reconfigure", "pair", "pairing",
             "external"})
         self.assertEqual(set(trv["step"]["reconfigure"]["menu_options"]), {"pair", "external"})
         self.assertEqual(set(trv["step"]["external"]["data"]), {"gateway_sensor", "entity"})
+        self.assertEqual(trv["step"]["sensor"]["data"], trv["step"]["external"]["data"])
         self.assertEqual(trv["step"]["found"]["data"], trv["step"]["user"]["data"])
         self.assertEqual(set(trv["step"]["user"]["data"]), {"trv_addr"})
         self.assertEqual(set(trv["step"]["name"]["data"]), {"name"})
