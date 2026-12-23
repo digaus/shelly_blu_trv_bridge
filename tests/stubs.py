@@ -145,7 +145,6 @@ _module("homeassistant.components.binary_sensor", BinarySensorEntity=Entity,
 _module("homeassistant.components.number", NumberEntity=Entity, NumberDeviceClass=MagicMock(),
         NumberMode=MagicMock())
 _module("homeassistant.components.switch", SwitchEntity=Entity)
-_module("homeassistant.components.select", SelectEntity=Entity)
 _module("homeassistant.components.button", ButtonEntity=Entity)
 _module("homeassistant.components.zeroconf", async_get_async_instance=AsyncMock())
 sys.modules["homeassistant.components"].zeroconf = sys.modules[
@@ -179,11 +178,6 @@ for _name in ("config_validation", "service"):
 _module("homeassistant.helpers.device_registry", async_get=MagicMock())
 sys.modules["homeassistant.helpers"].device_registry = sys.modules[
     "homeassistant.helpers.device_registry"]
-_module("homeassistant.helpers.entity_registry", async_get=MagicMock(),
-        async_get_effective_area_id=lambda hass, entry: entry.area,
-        async_get_legacy_friendly_name=lambda hass, entry: entry.legacy_name)
-sys.modules["homeassistant.helpers"].entity_registry = sys.modules[
-    "homeassistant.helpers.entity_registry"]
 _module("homeassistant.helpers.entity", DeviceInfo=DeviceInfo, EntityCategory=MagicMock())
 _module("homeassistant.helpers.selector", SelectSelectorMode=MagicMock(),
         EntityFilterSelectorConfig=dict, EntitySelectorConfig=dict,
