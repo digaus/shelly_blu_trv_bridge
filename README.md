@@ -32,14 +32,16 @@ Requirements: Home Assistant 2026.11 or newer, and a mains-powered Gen3 or Gen4 
 The dialog for the first TRV opens right after the gateway was added. For every further TRV, go to Settings > Devices & services > **Shelly BLU TRV Bridge (Experimental)** and choose **Add BLU TRV**. Home Assistant offers this only there, not on the gateway's device page.
 
 1. The gateway searches for TRVs for 40 seconds. The list appears with the first one, and you can choose yours right away while others are still being added. The one with the strongest signal comes first. TRVs of your neighbors can be in the list too. If yours is missing in the end, choose **Add BLU TRV** to search again, if needed with the TRV closer to the gateway, or enter its Bluetooth address.
-2. Give the TRV a name.
-3. If you like, choose an [external temperature sensor](#external-temperature-sensor) for it. Leave this step empty to skip it. Adding the TRV then takes about 30 seconds.
-4. The thermostat shows the target and room temperature. Sensors for battery and pairing and a button for pairing appear. The settings of the TRV stay unavailable until it is paired.
-5. To set the temperature, pair the gateway with the TRV. Press the reset button next to the battery cover of the TRV **once, briefly**, and then right away **Press** next to **Pair** on the TRV's device page in Home Assistant. Pressing the reset button three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV.
+2. Give the TRV a name. Adding it to the gateway takes about 30 seconds.
+3. Pair the gateway with the TRV. This is needed to set the temperature, for an external temperature sensor, and for all settings. Press the reset button next to the battery cover of the TRV **once, briefly**, and then choose **Pair now** right away. Pairing can take up to a minute. Pressing the reset button three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV.
 
-   Pairing can take up to a minute. Home Assistant shows no progress, but the **Paired** sensor turns on when it is done, and an error is shown as a message. The gear icon next to the TRV on the integration page opens a menu, where **Pair with the gateway** does the same and explains the steps.
+   If it fails, you can try again. With **Later**, you add the TRV without pairing. This step is left out if the gateway still has a pairing with the TRV from before. If you have reset the TRV since then, pair it again as described below.
+4. If you like, choose an [external temperature sensor](#external-temperature-sensor). It only works while the TRV is paired. Leave this step empty to skip it.
+5. Home Assistant saves the TRV when you submit this last step. If you closed the dialog earlier, just add the TRV again. The thermostat shows the target and room temperature, and sensors for battery and pairing appear. The settings stay unavailable until the TRV is paired.
 
-   The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
+To pair a TRV later, press its reset button in the same way, and then right away **Press** next to **Pair** on its device page in Home Assistant. Home Assistant shows no progress there, but the **Paired** sensor turns on when it is done, and an error is shown as a message. The gear icon next to the TRV on the integration page opens a menu, where **Pair with the gateway** does the same and explains the steps.
+
+The pairing is stored on the gateway. To undo it, use `BLE.DeletePairedDevice` there.
 
 To remove a TRV, first switch it back to its own temperature sensor if you chose another one, see below. Then delete it on the integration page. This also deletes its device and entities in Home Assistant. The gateway keeps its BTHome device until you delete it there, for example with `BTHome.DeleteDevice`.
 
@@ -70,7 +72,7 @@ The TRV does not broadcast any of this, and every read costs battery. So the int
 
 ## External temperature sensor
 
-The TRV measures close to the radiator. It can regulate by another sensor in the room instead. You can choose it while you add the TRV. To choose or change it later, click the gear icon next to the TRV on the integration page and choose **External temperature sensor**. There are two kinds of sensors:
+The TRV measures close to the radiator. It can regulate by another sensor in the room instead. **This only works while the TRV is paired with the gateway.** You can choose the sensor while you add the TRV. To choose or change it later, click the gear icon next to the TRV on the integration page and choose **External temperature sensor**. There are two kinds of sensors:
 
 - BTHome temperature sensors that are set up on the gateway, for example a Shelly BLU H&T. Add yours on the gateway first if it is missing.
 - Any temperature sensor in Home Assistant.

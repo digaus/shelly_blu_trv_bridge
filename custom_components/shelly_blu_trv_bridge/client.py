@@ -315,10 +315,13 @@ class ShellyClient:
         finally:
             self._pairing.discard(addr)
         self._read = None  # an earlier read says that the TRV is not paired
-        # It can have been reset before.
-        self.settings.pop(mac_address(addr), None)
-        self.external.pop(mac_address(addr), None)
-        self.not_before.get(mac_address(addr), {}).clear()
+        # It can have been reset before, so what it has is not certain any more.
+        mac = mac_address(addr)
+        self.settings.pop(mac, None)
+        external, _ = self.external.pop(mac, (None, 0.0))
+        if external is not None:
+            self.external[mac] = external, UNCONFIRMED
+        self.not_before.get(mac, {}).clear()
 
     async def _release(self, addr: str) -> None:
         """Close the connection now instead of after the idle time."""

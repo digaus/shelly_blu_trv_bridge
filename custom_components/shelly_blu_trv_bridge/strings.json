@@ -46,13 +46,30 @@
         },
         "name": {
           "title": "Add a BLU TRV",
+          "description": "After you submit, the gateway adds the TRV to its BTHome devices. This takes about 30 seconds.",
           "data": {
             "name": "Name"
           }
         },
+        "added": {
+          "title": "Pair the BLU TRV",
+          "description": "The gateway has added the TRV. Pairing is needed to set the temperature, for an external temperature sensor, and for everything else except reading the values.\n\nPress the reset button next to the battery cover of the TRV **once, briefly**. Then choose **Pair now** right away. Pressing it three times starts Zigbee pairing, and holding it for more than 30 seconds resets the TRV.\n\nYou can also pair it later on its device page. In both cases, go through this dialog to the end: Home Assistant only saves the TRV then.",
+          "menu_options": {
+            "pairing": "Pair now",
+            "sensor": "Later"
+          }
+        },
+        "not_paired": {
+          "title": "The BLU TRV is not paired",
+          "description": "The gateway could not pair with the TRV: {error}\n\nTo try again, press the reset button next to the battery cover of the TRV **once, briefly**, and choose **Try again** right away. Or go on without pairing, and pair the TRV later on its device page.",
+          "menu_options": {
+            "pairing": "Try again",
+            "sensor": "Go on without pairing"
+          }
+        },
         "sensor": {
           "title": "External temperature sensor (optional)",
-          "description": "The TRV measures close to the radiator. If you choose another sensor in the room, the TRV regulates by that one as soon as it is paired. This uses more battery. **Leave this empty to use the TRV's own sensor.** You can change it later with the gear icon next to the TRV.\n\nAfter you submit, the gateway adds the TRV to its BTHome devices. This takes about 30 seconds.",
+          "description": "The TRV measures close to the radiator. If you choose another sensor in the room, the TRV regulates by that one. This uses more battery.\n\n**This only works while the TRV is paired with the gateway.** If it is not paired yet, or if you have reset it since then, pair it on its device page. Your choice is saved and used after that.\n\nLeave this empty for the TRV's own sensor. You can change it later with the gear icon next to the TRV.",
           "data": {
             "gateway_sensor": "BTHome sensor on the gateway",
             "entity": "Temperature sensor in Home Assistant"
@@ -71,7 +88,7 @@
         },
         "external": {
           "title": "External temperature sensor",
-          "description": "The TRV measures close to the radiator. Choose another sensor in the room, and the TRV regulates by that one.\n\nChoose a BTHome sensor that is set up on the gateway, or any temperature sensor in Home Assistant. If it reports nothing for 2 hours, the TRV uses its own sensor until there is a new value. **Leave both fields empty for the TRV's own sensor.**",
+          "description": "The TRV measures close to the radiator. Choose another sensor in the room, and the TRV regulates by that one. **This only works while the TRV is paired with the gateway.**\n\nChoose a BTHome sensor that is set up on the gateway, or any temperature sensor in Home Assistant. If it reports nothing for 2 hours, the TRV uses its own sensor until there is a new value. **Leave this empty for the TRV's own sensor.**",
           "data": {
             "gateway_sensor": "BTHome sensor on the gateway",
             "entity": "Temperature sensor in Home Assistant"

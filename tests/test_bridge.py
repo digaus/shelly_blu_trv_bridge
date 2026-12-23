@@ -1020,6 +1020,7 @@ class GatewayFlowTest(unittest.IsolatedAsyncioTestCase):
 class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
     INPUT = {"name": " Kitchen "}
     CHOICE = {"trv_addr": f" {ADDR.upper()},p "}
+    paired, unreadable = False, None  # what the gateway reports after adding
 
     def flow(self, found=None):
         """A dialog whose search is over."""
@@ -1036,64 +1037,78 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
     async def run_progress(self, flow, form, user_input, progress, method, error=None):
         """Submit a form and walk on like Home Assistant does, up to the result."""
         client = MagicMock(**{method: AsyncMock(side_effect=error)})
+        client.read_trv = AsyncMock(
+            side_effect=self.unreadable, return_value=MagicMock(paired=self.paired))
+        client.temperature_sensors = AsyncMock(return_value={})
         with patch.object(config_flow, "shared_client", return_value=client) as shared:
             shown = await getattr(flow, f"async_step_{form}")(user_input)
             self.assertEqual((shown["type"], shown["step_id"]), ("progress", progress))
             getattr(client, method).assert_not_awaited()
             await asyncio.sleep(0.01)
             done = await getattr(flow, f"async_step_{progress}")()
-        shared.assert_called_once_with(flow.hass, "192.0.2.1")
-        self.assertEqual(done["type"], "progress_done")
-        self.sent_to = getattr(client, method).await_args.args
-        getattr(client, method).assert_awaited_once()
-        return await getattr(flow, f"async_step_{done['step_id']}")()
+            shared.assert_called_once_with(flow.hass, "192.0.2.1")
+            self.client = client
+            self.assertEqual(done["type"], "progress_done")
+            self.sent_to = getattr(client, method).await_args.args
+            getattr(client, method).assert_awaited_once()
+            return await getattr(flow, f"async_step_{done['step_id']}")()
 
-    async def add(self, flow, error=None, sensor=None):
+    async def add(self, flow, error=None):
         form = await flow.async_step_user(self.CHOICE)
         self.assertEqual((form["type"], form["step_id"]), ("form", "name"))
-        client = MagicMock(temperature_sensors=AsyncMock(return_value={}))
-        with patch.object(config_flow, "shared_client", return_value=client):
-            self.sensor_form = await flow.async_step_name(self.INPUT)
-        self.assertEqual((self.sensor_form["type"], self.sensor_form["step_id"],
-                          self.sensor_form["errors"]), ("form", "sensor", {}))
-        client.setup_trv.assert_not_called()
-        return await self.run_progress(
-            flow, "sensor", sensor or {}, "adding", "setup_trv", error)
+        return await self.run_progress(flow, "name", self.INPUT, "adding", "setup_trv", error)
+
+    async def pair_new(self, flow, error=None):
+        """Choose to pair in the menu that follows the adding."""
+        return await self.run_progress(flow, "pairing", None, "pairing", "pair", error)
 
     async def pair(self, flow, error=None):
         return await self.run_progress(flow, "pair", {}, "pairing", "pair", error)
 
     async def test_added_trv_becomes_a_subentry(self):
-        self.assertEqual(await self.add(self.flow()), {
+        flow = self.flow()
+        self.assertEqual(await self.add(flow), {
+            "type": "menu", "step_id": "added", "menu_options": ["pairing", "sensor"]})
+        self.assertEqual(self.sent_to, (ADDR + ",p",))
+        self.assertEqual(await flow.async_step_sensor({}), {
             "type": "create_entry", "title": "Kitchen", "unique_id": ADDR,
             "data": {"trv_addr": ADDR + ",p"}})
-        self.assertEqual(self.sent_to, (ADDR + ",p",))
 
-    async def test_sensor_chosen_while_adding_is_stored_with_the_trv(self):
+    async def test_new_trv_is_paired_before_the_sensor_is_chosen(self):
         for sensor in ({"entity": "sensor.x"}, {"gateway_sensor": f"{OTHER}/69/0"}):
-            result = await self.add(self.flow(), sensor=sensor)
+            flow = self.flow()
+            flow._get_reconfigure_subentry = MagicMock(side_effect=ValueError("not yet"))
+            await self.add(flow)
+            form = await self.pair_new(flow)
+            self.assertEqual(self.sent_to, (ADDR + ",p",))
+            self.assertEqual((form["type"], form["step_id"], form["errors"]),
+                             ("form", "sensor", {}))
+            result = await flow.async_step_sensor(sensor)
             self.assertEqual((result["type"], result["data"]), ("create_entry", {
                 "trv_addr": ADDR + ",p", "external_sensor": next(iter(sensor.values()))}))
 
-    async def test_failed_adding_keeps_the_sensor_until_it_is_cleared(self):
+    async def test_failed_pairing_of_a_new_trv_can_be_repeated_or_left_out(self):
         flow = self.flow()
-        await self.add(flow, ShellyRpcError("refused"), {"entity": "sensor.x"})
-        result = await self.add(flow)
-        (entity,) = self.sensor_form["data_schema"]
-        self.assertEqual(entity.options["description"], {"suggested_value": "sensor.x"})
-        self.assertEqual(result["data"], {"trv_addr": ADDR + ",p"})
+        await self.add(flow)
+        for _ in range(2):
+            self.assertEqual(await self.pair_new(flow, ShellyRpcError("timeout", -104)), {
+                "type": "menu", "step_id": "not_paired", "menu_options": ["pairing", "sensor"],
+                "description_placeholders": {"error": "timeout"}})
+        self.assertEqual((await self.pair_new(flow))["step_id"], "sensor")
+        self.assertEqual((await flow.async_step_sensor({}))["type"], "create_entry")
 
-    async def test_sensor_is_not_suggested_for_another_trv(self):
-        flow = self.flow()
-        await self.add(flow, ShellyRpcError("refused"), {"entity": "sensor.x"})
-        with patch.object(self, "CHOICE", {"trv_addr": "cc:cc:cc:cc:cc:cc"}):
-            await self.add(flow)
-        (entity,) = self.sensor_form["data_schema"]
-        self.assertEqual(entity.options["description"], {"suggested_value": None})
+    async def test_trv_that_is_still_paired_is_not_paired_again(self):
+        self.paired = True
+        self.assertEqual((await self.add(self.flow()))["step_id"], "sensor")
+        self.client.read_trv.assert_awaited_once_with(ADDR + ",p")
+        self.unreadable = ShellyRpcError("gateway: timeout")
+        self.assertEqual((await self.add(self.flow()))["step_id"], "added")
 
     async def test_trv_without_a_name_is_named_after_its_address(self):
+        flow = self.flow()
         with patch.dict(self.INPUT, name=" "):
-            self.assertEqual((await self.add(self.flow()))["title"], ADDR)
+            await self.add(flow)
+        self.assertEqual((await flow.async_step_sensor({}))["title"], ADDR)
 
     async def test_deleting_the_trv_while_pairing_does_not_block_the_dialog(self):
         flow = self.flow()
@@ -1110,7 +1125,7 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(addr.options["description"], {"suggested_value": ADDR + ",p"})
         (name,) = (await flow.async_step_user(self.CHOICE))["data_schema"]
         self.assertEqual(name.options["default"], "Kitchen")
-        self.assertEqual((await self.add(flow))["type"], "create_entry")
+        self.assertEqual((await self.add(flow))["step_id"], "added")
 
     async def test_wrong_and_known_addresses_are_refused(self):
         for addr, error in (("aa:bb", "invalid_address"), (OTHER.upper(), "already_added"),
@@ -1147,8 +1162,11 @@ class TrvFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trv["entry_type"])
         self.assertEqual(set(trv["initiate_flow"]), {"user", "reconfigure"})
         self.assertEqual(set(trv["step"]), {
-            "searching", "found", "user", "name", "sensor", "adding", "reconfigure", "pair", "pairing",
-            "external"})
+            "searching", "found", "user", "name", "adding", "added", "not_paired", "sensor",
+            "reconfigure", "pair", "pairing", "external"})
+        for step in ("added", "not_paired"):
+            self.assertEqual(set(trv["step"][step]["menu_options"]), {"pairing", "sensor"})
+        self.assertIn("{error}", trv["step"]["not_paired"]["description"])
         self.assertEqual(set(trv["step"]["reconfigure"]["menu_options"]), {"pair", "external"})
         self.assertEqual(set(trv["step"]["external"]["data"]), {"gateway_sensor", "entity"})
         self.assertEqual(trv["step"]["sensor"]["data"], trv["step"]["external"]["data"])

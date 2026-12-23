@@ -362,12 +362,16 @@ class SettingsTest(unittest.IsolatedAsyncioTestCase):
         await self.trv.set_value(ADDR, "offset", 0)
         self.assertGreater(self.trv.settings[ADDR].refresh_at, time.monotonic() + 86000)
 
-    async def test_pairing_forgets_what_was_known(self):
+    async def test_after_pairing_nothing_that_was_known_is_certain(self):
         await self.trv.read_settings(ADDR)
         await self.trv.set_external_temperature(ADDR, 20)
         self.trv.settings[OTHER] = self.trv.settings[ADDR]
         await self.trv.pair(ADDR + ",p")
-        self.assertEqual((list(self.trv.settings), self.trv.external), ([OTHER], {}))
+        self.assertEqual((list(self.trv.settings), self.trv.external),
+                         ([OTHER], {ADDR: (20, client_module.UNCONFIRMED)}))
+        self.trv.external[ADDR] = None, 0.0  # its own sensor
+        await self.trv.pair(ADDR + ",p")
+        self.assertEqual(self.trv.external, {})
 
     async def test_calibration_is_started_and_read_again_soon(self):
         await self.trv.calibrate(ADDR)
@@ -986,6 +990,25 @@ class ExternalSensorTest(TrvCase):
         self.assertEqual(thermostat.extra_state_attributes, {
             "external_sensor": None, "external_temperature": None, "external_status": None})
         self.assertEqual(await self.poll(coordinator, 7201), 0)
+
+    async def test_removed_trv_is_switched_back_also_if_it_is_paired_while_being_added(self):
+        self.report(17)
+        await self.poll(await self.start("sensor.room"))
+        await self.trv.pair(ADDR + ",p")
+        coordinator = await self.start("")
+        self.assertEqual(coordinator.external_status, "switching back")
+        self.assertEqual(await self.poll(coordinator), 1)
+        self.assertEqual((self.switched_back(), coordinator.external_status), (1, None))
+
+    async def test_same_temperature_is_sent_again_after_pairing(self):
+        self.report(17)
+        coordinator = await self.start("sensor.room")
+        await self.poll(coordinator)
+        await self.trv.pair(ADDR + ",p")
+        self.assertEqual(coordinator.external_status, "waiting")
+        self.trv.settings[ADDR] = MagicMock(refresh_at=math.inf)
+        await self.poll(coordinator)
+        self.assertEqual((self.sent(), coordinator.external_status), ([17.0, 17.0], "active"))
 
     async def test_interrupted_transfer_does_not_leave_an_old_temperature(self):
         """The TRV can have it. That must not be forgotten when it is added again."""

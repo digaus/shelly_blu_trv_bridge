@@ -79,8 +79,8 @@ class FlowHandler:
     def async_show_progress_done(self, *, next_step_id):
         return {"type": "progress_done", "step_id": next_step_id}
 
-    def async_show_menu(self, *, step_id, menu_options):
-        return {"type": "menu", "step_id": step_id, "menu_options": menu_options}
+    def async_show_menu(self, *, step_id, menu_options, **placeholders):
+        return {"type": "menu", "step_id": step_id, "menu_options": menu_options, **placeholders}
 
     def async_abort(self, *, reason):
         return {"type": "abort", "reason": reason}

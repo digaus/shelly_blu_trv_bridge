@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from ipaddress import IPv4Address
 import re
 
@@ -202,10 +203,7 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             return await self.async_step_searching()
         errors, found = {}, self._new_trvs()
         if user_input is not None:
-            addr = user_input[CONF_TRV_ADDR].strip().lower()
-            if addr != self._input.get(CONF_TRV_ADDR):
-                self._input.pop(CONF_EXTERNAL_SENSOR, None)  # chosen for another TRV
-            self._input[CONF_TRV_ADDR] = addr
+            addr = self._input[CONF_TRV_ADDR] = user_input[CONF_TRV_ADDR].strip().lower()
             if not ADDR_PATTERN.fullmatch(addr):
                 errors[CONF_TRV_ADDR] = "invalid_address"
             elif mac_address(addr) in self._known():
@@ -233,19 +231,10 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             if CONF_TRV_ADDR in user_input:
                 return await self.async_step_user(user_input)
             self._input[CONF_NAME] = user_input[CONF_NAME].strip()
-            return await self.async_step_sensor()
+            return await self.async_step_adding()
         return self.async_show_form(step_id="name", data_schema=vol.Schema({
             vol.Required(CONF_NAME, default=self._input.get(CONF_NAME, "BLU TRV")): str,
         }, extra=vol.ALLOW_EXTRA))
-
-    async def async_step_sensor(self, user_input=None):
-        """Offer to regulate by another sensor. Nothing chosen: the TRV keeps its own."""
-        if user_input is not None and len(user_input) < 2:
-            self._input[CONF_EXTERNAL_SENSOR] = next(iter(user_input.values()), "")
-            return await self.async_step_adding()
-        return await self._sensor_form(
-            "sensor", self._input[CONF_TRV_ADDR], self._input.get(CONF_EXTERNAL_SENSOR, ""),
-            user_input)
 
     async def async_step_adding(self, user_input=None):
         """The gateway looks for the TRV for about 30 seconds."""
@@ -254,10 +243,25 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
             done="added", failed="user")
 
     async def async_step_added(self, user_input=None):
+        """Offer to pair the TRV, unless it was added before and still is."""
+        with suppress(ShellyRpcError):
+            if (await self._client().read_trv(self._input[CONF_TRV_ADDR])).paired:
+                return await self.async_step_sensor()
+        return self.async_show_menu(step_id="added", menu_options=["pairing", "sensor"])
+
+    async def async_step_not_paired(self, user_input=None):
+        return self.async_show_menu(
+            step_id="not_paired", menu_options=["pairing", "sensor"],
+            description_placeholders=self._error_text())
+
+    async def async_step_sensor(self, user_input=None):
+        """Offer to regulate by another sensor. Nothing chosen: the TRV keeps its own."""
         addr = self._input[CONF_TRV_ADDR]
+        if user_input is None or len(user_input) > 1:
+            return await self._sensor_form("sensor", addr, "", user_input)
         data = {CONF_TRV_ADDR: addr}
-        if sensor := self._input[CONF_EXTERNAL_SENSOR]:
-            data[CONF_EXTERNAL_SENSOR] = sensor
+        if user_input:
+            data[CONF_EXTERNAL_SENSOR] = next(iter(user_input.values()))
         return self.async_create_entry(
             title=self._input[CONF_NAME] or mac_address(addr),
             data=data, unique_id=mac_address(addr),
@@ -281,6 +285,10 @@ class TrvFlow(config_entries.ConfigSubentryFlow):
 
     async def async_step_pairing(self, user_input=None):
         """The gateway looks for the TRV for up to 59 seconds."""
+        if CONF_TRV_ADDR in self._input:  # a new one
+            return await self._progress(
+                "pairing", lambda: self._client().pair(self._input[CONF_TRV_ADDR]),
+                done="sensor", failed="not_paired")
         return await self._progress(
             "pairing",
             # Looked up only at the start: the TRV may be deleted in the meantime.
