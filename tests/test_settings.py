@@ -886,10 +886,32 @@ class ExternalSensorTest(TrvCase):
         thermostat = BluTrv(coordinator, MagicMock())
         self.assertEqual(thermostat.extra_state_attributes, {
             "external_sensor": "sensor.room", "external_temperature": 20.9,
-            "external_status": "active"})
+            "external_status": "active", "trv_temperature": 19.8})
         # A reload does not send it again.
         await self.poll(await self.start("sensor.room"))
         self.assertEqual(len(self.sent()), 5)
+
+    async def test_thermostat_shows_what_the_trv_regulates_by(self):
+        self.report(22.4)
+        coordinator = await self.start("sensor.room")
+        thermostat = BluTrv(coordinator, MagicMock())
+        self.assertIsNone(thermostat.native_current_temperature)  # no data yet
+        self.trv.fail["Write", "external"] = ShellyRpcError("lost", 520)
+        with self.assertLogs(level="WARNING"):
+            await self.poll(coordinator)
+        self.assertEqual(thermostat.native_current_temperature, 19.8)  # not accepted
+        self.trv.fail.clear()
+        await self.poll(coordinator, 3601)
+        self.assertEqual(thermostat.native_current_temperature, 22.4)
+        self.assertEqual(thermostat.extra_state_attributes["trv_temperature"], 19.8)
+        self.report("unavailable")
+        await self.poll(coordinator, 3500)
+        self.assertEqual(thermostat.native_current_temperature, 22.4)
+        await self.poll(coordinator, 101)  # the TRV has got nothing for an hour
+        self.assertEqual(thermostat.native_current_temperature, 19.8)
+        self.report(22.6)
+        await self.poll(coordinator)
+        self.assertEqual(thermostat.native_current_temperature, 22.6)
 
     async def test_values_are_converted_and_checked(self):
         for value, unit, sent in ((68, "°F", [20.0]), (21.349, "°C", [21.3]), (-10, "°C", [-10]),
@@ -988,7 +1010,8 @@ class ExternalSensorTest(TrvCase):
         self.assertEqual(await self.poll(coordinator), 1)
         self.assertEqual(self.switched_back(), 1)
         self.assertEqual(thermostat.extra_state_attributes, {
-            "external_sensor": None, "external_temperature": None, "external_status": None})
+            "external_sensor": None, "external_temperature": None, "external_status": None,
+            "trv_temperature": 19.8})
         self.assertEqual(await self.poll(coordinator, 7201), 0)
 
     async def test_removed_trv_is_switched_back_also_if_it_is_paired_while_being_added(self):
@@ -1087,7 +1110,8 @@ class ExternalSensorTest(TrvCase):
         self.assertEqual(coordinator.external_status, "switching back")
         self.assertEqual(await self.poll(coordinator, 20), 1)
         self.assertEqual(thermostat.extra_state_attributes, {
-            "external_sensor": None, "external_temperature": None, "external_status": None})
+            "external_sensor": None, "external_temperature": None, "external_status": None,
+            "trv_temperature": 19.8})
         for coordinator in (coordinator, await self.start(None)):
             self.assertEqual(await self.poll(coordinator, 7201), 0)
         self.assertEqual((self.sent(), self.switched_back()), ([20], 1))
