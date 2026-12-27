@@ -512,12 +512,22 @@ class ScanTest(unittest.IsolatedAsyncioTestCase):
         found = await self.scan(
             {"method": "NotifyStatus", "params": {"ts": 1}}, self.STARTED,
             self.heard(ADDR.upper(), -70), self.heard(ADDR, -50), self.heard(ADDR, -60),
-            self.heard(OTHER, -80, name=None), self.heard("cc:cc:cc:cc:cc:cc", -40, scan_id=8),
+            self.heard(OTHER, -80, name="SBTR-EU2"), self.heard("cc:cc:cc:cc:cc:cc", -40, scan_id=8),
             {"method": "NotifyEvent", "params": {"events": [
                 {"event": "single_push"}, {"event": "client_scan_ended", "scan_id": 8}]}},
-            self.heard(OTHER, -75, name=None), self.ENDED, self.heard("dd:dd:dd:dd:dd:dd", -40))
-        self.assertEqual(found, {ADDR: ("SBTR-EU1", -50), OTHER: ("BLU TRV", -75)})
+            self.heard(OTHER, -75, name="SBTR-EU2"), self.ENDED, self.heard("dd:dd:dd:dd:dd:dd", -40))
+        self.assertEqual(found, {ADDR: ("SBTR-EU1", -50), OTHER: ("SBTR-EU2", -75)})
         self.assertEqual(self.reported, [[ADDR], [ADDR, OTHER]])  # at once, and only new ones
+
+    async def test_devices_without_the_name_of_a_trv_are_not_offered(self):
+        """The gateway reports some in spite of the filter, and they can accept pairing."""
+        found = await self.scan(
+            self.STARTED, self.heard(OTHER, -40, name=None), self.heard(OTHER, -40, name=""),
+            self.heard("cc:cc:cc:cc:cc:cc", -30, name="Speaker"),
+            self.heard(ADDR, -60, name=None), self.heard(ADDR, -70),
+            self.heard(ADDR, -50, name=None), self.ENDED)
+        self.assertEqual(found, {ADDR: ("SBTR-EU1", -70)})
+        self.assertEqual(self.reported, [[ADDR]])
 
     async def test_scan_keeps_the_default_radio_window(self):
         """A wider one makes the gateway unreachable for seconds."""
