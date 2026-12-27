@@ -730,7 +730,8 @@ class EntityTest(TrvCase):
             "trv": None, "battery": "Battery", "paired": "Paired", "pair": "Pair",
             "calibrate": "Calibrate", "read_settings": "Read settings",
             "not_calibrated": "Calibration", "not_mounted": "Mounting",
-            "battery_low": "Battery power", "external_missing": "External temperature",
+            "battery_low": "Battery power", "external_missing": "External temperature missing",
+            "own_temperature": "TRV temperature",
             "offset": "Temperature offset", "boost_time": "Boost duration",
             "schedule_rules": "Schedule rules", "child_lock": "Child lock",
             "silent_mode": "Silent mode", "flip_display": "Flip display",
@@ -744,7 +745,29 @@ class EntityTest(TrvCase):
                               entity._attr_native_step), limits)
         self.assertEqual({entity._attr_name for entity in entities.values()
                           if not getattr(entity, "_attr_entity_registry_enabled_default", True)},
-                         {"Accelerated heating", "Power saving", "External temperature"})
+                         {"Accelerated heating", "Power saving", "External temperature missing"})
+
+    async def test_both_temperatures_are_shown(self):
+        self.report(22.4)
+        for chosen in ("", None):  # never, or not any more
+            entities = await self.entities(self.coordinator(chosen))
+            self.assertNotIn(f"entry_{ADDR}_external_temperature", entities)
+        coordinator = self.coordinator("sensor.room")
+        entities = await self.entities(coordinator)
+        own, external, thermostat = (
+            entities[f"entry_{ADDR}_{key}"]
+            for key in ("own_temperature", "external_temperature", "trv"))
+        self.assertEqual((own._attr_name, external._attr_name),
+                         ("TRV temperature", "External temperature"))
+        self.assertEqual((own.native_value, external.native_value), (None, None))
+        self.trv.settings[ADDR] = MagicMock(refresh_at=math.inf)
+        await self.poll(coordinator)
+        self.assertEqual((own.native_value, external.native_value,
+                          thermostat.native_current_temperature), (19.8, 22.4, 22.4))
+        self.report("unavailable")
+        await self.poll(coordinator, 3601)  # too old to be in use
+        self.assertEqual((own.native_value, external.native_value,
+                          thermostat.native_current_temperature), (19.8, None, 19.8))
 
     async def shown(self, **values):
         coordinator = self.coordinator(trv=FakeTrv(**values))
@@ -754,7 +777,8 @@ class EntityTest(TrvCase):
 
     async def test_settings_are_unavailable_until_they_are_read(self):
         coordinator, entities = await self.shown()
-        known = {"trv", "battery", "paired", "pair", "calibrate", "read_settings"}
+        known = {"trv", "battery", "own_temperature", "paired", "pair", "calibrate",
+                 "read_settings"}
         self.assertEqual({key for key, entity in entities.items() if entity.available}, known)
         for key in ("child_lock", "not_mounted"):
             self.assertIsNone(entities[key].is_on)

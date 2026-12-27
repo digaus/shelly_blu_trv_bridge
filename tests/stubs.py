@@ -155,7 +155,8 @@ _module("zeroconf.asyncio", AsyncServiceInfo=MagicMock())
 _module("homeassistant.components.climate", ClimateEntity=Entity,
         ClimateEntityFeature=IntFlag("ClimateEntityFeature", "TARGET_TEMPERATURE PRESET_MODE"),
         HVACMode=MagicMock(), PRESET_BOOST="boost", PRESET_NONE="none")
-_module("homeassistant.components.sensor", SensorEntity=Entity, SensorDeviceClass=MagicMock())
+_module("homeassistant.components.sensor", SensorEntity=Entity, SensorDeviceClass=MagicMock(),
+        SensorStateClass=MagicMock())
 _module("homeassistant.config_entries", ConfigEntry=ConfigEntry, ConfigFlow=ConfigFlow,
         ConfigSubentryFlow=ConfigSubentryFlow, SOURCE_USER="user",
         FlowType=MagicMock(CONFIG_SUBENTRIES_FLOW="config_subentries_flow"))

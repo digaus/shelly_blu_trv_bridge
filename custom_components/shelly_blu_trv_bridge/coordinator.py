@@ -208,13 +208,24 @@ class TrvCoordinator(DataUpdateCoordinator[TrvState]):
         return None if since == UNCONFIRMED else temperature
 
     @property
-    def current_temperature(self) -> float | None:
-        """Return what the TRV regulates by: the external temperature or its own."""
+    def external_in_use(self) -> float | None:
+        """Return the external temperature if the TRV got it recently enough to use it."""
         if self.external_status == "active":
             temperature, since = self.client.external[self.mac]
             if time.monotonic() - since < EXTERNAL_SHOWN_SECONDS:
                 return temperature
+        return None
+
+    @property
+    def own_temperature(self) -> float | None:
+        """Return what the TRV measures itself."""
         return self.data.current if self.data else None
+
+    @property
+    def current_temperature(self) -> float | None:
+        """Return what the TRV regulates by: the external temperature or its own."""
+        external = self.external_in_use
+        return self.own_temperature if external is None else external
 
     @property
     def external_status(self) -> str | None:

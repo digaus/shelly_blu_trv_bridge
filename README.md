@@ -53,7 +53,7 @@ All of this needs pairing. It appears on the TRV's device page shortly after tha
 - **Switches:** Child lock, Silent mode and Flip display. Accelerated heating and Power saving exist too, but are disabled at first.
 - **Temperature offset** corrects the TRV's own sensor.
 - **Calibrate** starts a calibration of the valve. It takes up to 10 seconds, and the result is read afterwards.
-- **Problem sensors:** Calibration, Mounting and Battery power turn on when the TRV reports that error. External temperature exists too, but is disabled at first.
+- **Problem sensors:** Calibration, Mounting and Battery power turn on when the TRV reports that error. External temperature missing exists too, but is disabled at first.
 - **Schedule rules** shows how many rules are enabled in the TRV, and all rules as an attribute. Two actions change them:
 
   ```yaml
@@ -81,7 +81,7 @@ To switch back to the TRV's own sensor, clear the choice in the dialog behind th
 
 The integration sends the temperature when it has changed by at least 0.2 °C, at most every 5 minutes, and at least every 30 minutes. These are about 50 to 290 connections a day, so **the TRV's batteries will not last as long**. If the sensor has reported nothing for 2 hours, the TRV is switched back to its own sensor until there is a new value. This can also happen with a sensor that only reports changes, when the temperature stays the same. This only works while Home Assistant is running. Shelly does not document how long a TRV keeps using the last value without it.
 
-As the current temperature, the thermostat shows the one that was last sent to the TRV. It can differ slightly from the sensor, because small changes are not sent. If nothing could be sent for an hour, it shows the TRV's own temperature again. That one is always in the attribute `trv_temperature`.
+As the current temperature, the thermostat shows the one that was last sent to the TRV. It can differ slightly from the sensor, because small changes are not sent. If nothing could be sent for an hour, it shows the TRV's own temperature again. Two sensors on the device page show both: **TRV temperature** is what the TRV measures itself, and **External temperature** is what was last sent to it. The second one exists only if you chose an external sensor.
 
 The thermostat's attribute `external_status` shows the state: `waiting`, `active`, `no value, own sensor used` or `switching back`.
 
