@@ -671,6 +671,35 @@ class CoordinatorTest(unittest.IsolatedAsyncioTestCase):
         await coordinator.poll()
         self.assertEqual(coordinator.data.target, 21.5)
 
+    async def test_new_setpoint_is_shown_while_it_is_written(self):
+        coordinator = self.coordinator(return_value=TrvState(21.5, 19.8, 77, time.time()))
+        await coordinator.poll()
+        trv, shown = BluTrv(coordinator, MagicMock()), []
+        trv.async_write_ha_state = lambda: shown.append(trv.native_target_temperature)
+        first, second = asyncio.Event(), asyncio.Event()
+
+        async def write(addr, temperature):
+            await (first if temperature == 22 else second).wait()
+            if temperature == 24:
+                raise ShellyRpcError("no connection")
+            return temperature
+
+        coordinator.client.write_target = write
+        writing = [asyncio.create_task(trv.async_set_temperature(temperature=temperature))
+                   for temperature in (22, 23)]
+        await asyncio.sleep(0)
+        self.assertEqual(shown, [22.0, 23.0])
+        first.set()
+        await writing[0]
+        self.assertEqual(trv.native_target_temperature, 23.0)  # not back to the older one
+        second.set()
+        await writing[1]
+        self.assertEqual(shown, [22.0, 23.0, 23.0])
+
+        with self.assertRaisesRegex(ShellyRpcError, "no connection"):
+            await trv.async_set_temperature(temperature=24)
+        self.assertEqual(shown[3:], [24.0, 23.0])  # the TRV still has the old one
+
     async def test_unconfirmed_setpoint_is_given_up_after_a_minute(self):
         coordinator = self.coordinator(return_value=TrvState(21.5, 19.8, 77, time.time()))
         await coordinator.poll()
