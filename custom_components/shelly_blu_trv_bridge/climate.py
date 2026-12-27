@@ -27,6 +27,9 @@ class BluTrv(TrvEntity, ClimateEntity):
     _attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
+    # Shown while it is still being written: that connects to the TRV and takes a while.
+    _pending_target: float | None = None
+    _target_request = 0
 
     # The limits that are set in the TRV, within those of the client.
     @property
@@ -59,6 +62,8 @@ class BluTrv(TrvEntity, ClimateEntity):
     # The coordinator has no data until the first successful update.
     @property
     def native_target_temperature(self) -> float | None:
+        if self._pending_target is not None:
+            return self._pending_target
         return self.coordinator.data.target if self.coordinator.data else None
 
     @property
@@ -70,8 +75,19 @@ class BluTrv(TrvEntity, ClimateEntity):
 
     async def async_set_temperature(self, **kwargs):
         temperature = kwargs.get(ATTR_TEMPERATURE)
-        if temperature is not None:
+        if temperature is None:
+            return
+        self._target_request += 1
+        request = self._target_request
+        self._pending_target = float(temperature)
+        self.async_write_ha_state()
+        try:
             await self.coordinator.write_target(float(temperature))
+        finally:
+            # Only the newest request ends it. If that one failed, the old target is back.
+            if request == self._target_request:
+                self._pending_target = None
+                self.async_write_ha_state()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         boost = preset_mode == PRESET_BOOST

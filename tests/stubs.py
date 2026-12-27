@@ -25,6 +25,9 @@ class Entity:
     def available(self):
         return True
 
+    def async_write_ha_state(self):
+        """Tests that need to see what is shown replace this."""
+
 
 class DataUpdateCoordinator:
     def __class_getitem__(cls, item):
