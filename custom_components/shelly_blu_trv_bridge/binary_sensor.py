@@ -13,7 +13,7 @@ ERRORS = (
     (0, "not_calibrated", "Calibration", True),
     (1, "not_mounted", "Mounting", True),
     (2, "battery_low", "Battery power", True),
-    (3, "external_missing", "External temperature", False),
+    (3, "external_missing", "External temperature missing", False),
 )
 
 

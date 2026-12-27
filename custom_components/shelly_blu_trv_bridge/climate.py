@@ -54,8 +54,7 @@ class BluTrv(TrvEntity, ClimateEntity):
         return {"external_sensor": self.coordinator.external_sensor,
                 "external_temperature": self.coordinator.external_temperature,
                 "external_status": self.coordinator.external_status,
-                "trv_temperature": self.coordinator.data.current if self.coordinator.data
-                else None}
+                "trv_temperature": self.coordinator.own_temperature}
 
     # The coordinator has no data until the first successful update.
     @property

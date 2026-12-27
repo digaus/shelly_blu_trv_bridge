@@ -1,8 +1,8 @@
-"""Connections of the gateway, and battery and schedule rules of the TRVs."""
+"""Connections of the gateway, and temperatures, battery and schedule rules of the TRVs."""
 from __future__ import annotations
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import PERCENTAGE
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 
 from .client import ShellyRpcError
@@ -15,8 +15,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     data = entry.runtime_data
     async_add_entities([GatewayConnections(data.client, entry)])
     for subentry_id, trv in data.trvs.items():
-        async_add_entities([TrvBattery(trv, entry), TrvSchedule(trv, entry)],
-                           config_subentry_id=subentry_id)
+        entities = [TrvBattery(trv, entry), TrvSchedule(trv, entry), TrvOwnTemperature(trv, entry)]
+        if trv.external_sensor:  # the entry reloads when this choice changes
+            entities.append(TrvExternalTemperature(trv, entry))
+        async_add_entities(entities, config_subentry_id=subentry_id)
 
 
 class GatewayConnections(SensorEntity):
@@ -42,6 +44,34 @@ class GatewayConnections(SensorEntity):
             self._attr_available = True
         except (ShellyRpcError, KeyError, TypeError):
             self._attr_available = False
+
+
+class TrvTemperature(TrvEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+
+
+class TrvOwnTemperature(TrvTemperature):
+    """What the TRV measures close to the radiator, also if it regulates by another sensor."""
+
+    _key = "own_temperature"
+    _attr_name = "TRV temperature"
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.own_temperature
+
+
+class TrvExternalTemperature(TrvTemperature):
+    """What was last sent to the TRV. Unknown if it does not regulate by that."""
+
+    _key = "external_temperature"
+    _attr_name = "External temperature"
+
+    @property
+    def native_value(self) -> float | None:
+        return self.coordinator.external_in_use
 
 
 class TrvBattery(TrvEntity, SensorEntity):
