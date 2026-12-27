@@ -39,6 +39,7 @@ SHARE_READ_SECONDS = 5
 # default radio window. A wider window makes the gateway itself hard to reach.
 SCAN_SECONDS = 40
 SCAN_GRACE_SECONDS = 10
+TRV_NAME_PREFIX = "SBTR-"
 # Reading the settings connects to the TRV and costs its battery.
 SETTINGS_MAX_AGE_SECONDS = 24 * 60 * 60
 CALIBRATION_SECONDS = 15  # up to 10, and the TRV answers nothing meanwhile
@@ -215,7 +216,7 @@ class ShellyClient:
                 await socket.send_json({"id": 1, "src": DOMAIN, "method": method, "params": {
                     "duration_ms": SCAN_SECONDS * 1000,
                     "active": True,  # only an active scan delivers names
-                    "filters": [{"name": "SBTR-*"}],
+                    "filters": [{"name": f"{TRV_NAME_PREFIX}*"}],
                 }})
                 async for message in socket:
                     data = message.json()
@@ -230,11 +231,15 @@ class ShellyClient:
                             return
                         if event["event"] == "client_scan_result":
                             trv = event["result"]
+                            name = trv.get("local_name") or ""
+                            # The gateway also reports devices without a name in spite of
+                            # the filter. They can be anything, and even accept pairing.
+                            if not name.startswith(TRV_NAME_PREFIX):
+                                continue
                             addr = trv["addr"].lower()
                             is_new = addr not in found
                             _, best = found.get(addr, ("", trv["rssi"]))
-                            found[addr] = (trv.get("local_name") or "BLU TRV",
-                                           max(best, trv["rssi"]))
+                            found[addr] = (name, max(best, trv["rssi"]))
                             if is_new:
                                 on_new()
                 raise ClientError("connection closed")

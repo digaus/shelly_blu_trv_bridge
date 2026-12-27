@@ -37,7 +37,7 @@ The dialog for the first TRV opens right after the gateway was added. For every 
 
    If it fails, you can try again. With **Later**, you add the TRV without pairing. This step is left out if the gateway still has a pairing with the TRV from before. If you have reset the TRV since then, pair it again as described below.
 4. If you like, choose an [external temperature sensor](#external-temperature-sensor). It only works while the TRV is paired. Leave this step empty to skip it.
-5. Home Assistant saves the TRV when you submit this last step. If you closed the dialog earlier, just add the TRV again. The thermostat shows the target and room temperature, and sensors for battery and pairing appear. The settings stay unavailable until the TRV is paired.
+5. Home Assistant saves the TRV when you submit this last step. If you closed the dialog earlier, just add the TRV again. The thermostat shows the target and current temperature, and sensors for battery and pairing appear. The settings stay unavailable until the TRV is paired.
 
 To pair a TRV later, press its reset button in the same way, and then right away **Press** next to **Pair** on its device page in Home Assistant. Home Assistant shows no progress there, but the **Paired** sensor turns on when it is done, and an error is shown as a message. The gear icon next to the TRV on the integration page opens a menu, where **Pair with the gateway** does the same and explains the steps.
 
@@ -80,6 +80,8 @@ The TRV measures close to the radiator. It can regulate by another sensor in the
 To switch back to the TRV's own sensor, clear the choice in the dialog behind the gear icon.
 
 The integration sends the temperature when it has changed by at least 0.2 °C, at most every 5 minutes, and at least every 30 minutes. These are about 50 to 290 connections a day, so **the TRV's batteries will not last as long**. If the sensor has reported nothing for 2 hours, the TRV is switched back to its own sensor until there is a new value. This can also happen with a sensor that only reports changes, when the temperature stays the same. This only works while Home Assistant is running. Shelly does not document how long a TRV keeps using the last value without it.
+
+As the current temperature, the thermostat shows the one that was last sent to the TRV. It can differ slightly from the sensor, because small changes are not sent. If nothing could be sent for an hour, it shows the TRV's own temperature again. That one is always in the attribute `trv_temperature`.
 
 The thermostat's attribute `external_status` shows the state: `waiting`, `active`, `no value, own sensor used` or `switching back`.
 

@@ -53,7 +53,9 @@ class BluTrv(TrvEntity, ClimateEntity):
             return None
         return {"external_sensor": self.coordinator.external_sensor,
                 "external_temperature": self.coordinator.external_temperature,
-                "external_status": self.coordinator.external_status}
+                "external_status": self.coordinator.external_status,
+                "trv_temperature": self.coordinator.data.current if self.coordinator.data
+                else None}
 
     # The coordinator has no data until the first successful update.
     @property
@@ -62,7 +64,7 @@ class BluTrv(TrvEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
-        return self.coordinator.data.current if self.coordinator.data else None
+        return self.coordinator.current_temperature
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Accept heat, the only mode. Scenes set the mode before the temperature."""

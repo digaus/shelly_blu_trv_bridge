@@ -35,6 +35,9 @@ EXTERNAL_MIN_SECONDS = 5 * 60
 # The TRV reports an error if it gets no external temperature for "a long time".
 EXTERNAL_MAX_SECONDS = 30 * 60
 EXTERNAL_MIN_CHANGE = 0.2
+# Without a transfer for this long, do not show the external temperature as the one that
+# the TRV regulates by.
+EXTERNAL_SHOWN_SECONDS = 2 * EXTERNAL_MAX_SECONDS
 # The TRV goes back to its own sensor if the last measurement is older. Regulating by an
 # old low temperature would keep the valve open.
 EXTERNAL_LOST_SECONDS = 2 * 60 * 60
@@ -203,6 +206,15 @@ class TrvCoordinator(DataUpdateCoordinator[TrvState]):
     def external_temperature(self) -> float | None:
         temperature, since = self.client.external.get(self.mac, (None, UNCONFIRMED))
         return None if since == UNCONFIRMED else temperature
+
+    @property
+    def current_temperature(self) -> float | None:
+        """Return what the TRV regulates by: the external temperature or its own."""
+        if self.external_status == "active":
+            temperature, since = self.client.external[self.mac]
+            if time.monotonic() - since < EXTERNAL_SHOWN_SECONDS:
+                return temperature
+        return self.data.current if self.data else None
 
     @property
     def external_status(self) -> str | None:
